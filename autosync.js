@@ -298,5 +298,5 @@ const AutoSync = (() => {
       return { lines: out, spans, duration: buf.duration, heard: heard.map(({ a, b, lang, text, q, extra }) => ({ a, b, lang, text, q, extra })) };
     } finally { if (me === runId) stop() }
   }
-  return { run, stop, LANG, EARS, doubt: -3, sure: -3.2 };
+  return { run, stop, LANG, EARS, doubt: -6.5, sure: -3.5 };
 })();
