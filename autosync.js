@@ -399,6 +399,7 @@ const AutoSync = (() => {
       }
       const ready = async list => { for (const m of [0, 1]) { const need = new Set(list.flat().flatMap(w => w.k.filter(k => k[0] === m).map(k => k[1]))); if ([...need].some(c => !P[m] || !(c in P[m].at))) await hear(m, need) } };
       // the same voice heard four ways: bare and with some music, at full speed and slowed down. Averaged, they agree on what is sung far more often than any one of them.
+      let each4 = [];
       async function hearThai() {
         const A = LT[0], keep = Object.keys(A).filter(c => c.length === 1 && c !== ' '), cols = [A._nothing, A[' '], ...keep.map(c => A[c])], C = cols.length, sum = new Float32Array(T * C), ways = [[x, 1], [xm, 1], [x, 0.85], [xm, 0.85]];
         if (inUse !== 'thai') { const am = await model('thai', bytes('get-thai')); say('time', 0, { opening: true }); for (const w of pool) await w.call({ op: 'load', name: 'align', model: am.slice().buffer }); inUse = 'thai' }
@@ -408,7 +409,11 @@ const AutoSync = (() => {
           const o = (await w.call({ op: 'letters', x: c, cols, norm: cols }, [c.buffer])).p, off = (s - a) / 320, t0 = s / 320;
           for (let t = 0; t < (end - s) / 320 && t0 + t < n && (off + t + 1) * C <= o.length; t++) q.set(o.subarray((off + t) * C, (off + t + 1) * C), (t0 + t) * C);
         }, q => say('time', q));
-        for (const { q, n, f } of got) for (let t = 0; t < T; t++) { const p = t / f, i = Math.min(n - 1, Math.floor(p)), j = Math.min(n - 1, i + 1), r = Math.min(1, p - i); for (let c = 0; c < C; c++) sum[t * C + c] += (Math.exp(q[i * C + c]) * (1 - r) + Math.exp(q[j * C + c]) * r) / got.length }
+        each4 = got.map(({ q, n, f }) => { // every way on the song's own clock, kept apart as well: where they disagree, the line is doubtful
+          const o = new Float32Array(T * C);
+          for (let t = 0; t < T; t++) { const p = t / f, i = Math.min(n - 1, Math.floor(p)), j = Math.min(n - 1, i + 1), r = Math.min(1, p - i); for (let c = 0; c < C; c++) { const v = Math.exp(q[i * C + c]) * (1 - r) + Math.exp(q[j * C + c]) * r; sum[t * C + c] += v / got.length; o[t * C + c] = Math.log(v + 1e-12) } }
+          return o;
+        });
         for (let i = 0; i < sum.length; i++) sum[i] = Math.log(sum[i] + 1e-12);
         P[0] = { p: sum, C, at: Object.fromEntries(keep.map((c, i) => [c, i + 2])) }; P[1] = null;
       }
@@ -479,7 +484,7 @@ const AutoSync = (() => {
       if (AutoSync.peek) AutoSync.peek({ x, xm, P, T, heard, phr, given });
       say('place', 0);
 
-      let out, spans, lost = []; const ws = [];
+      let out, spans, lost = [], odd = false; const ws = [];
       heard.sort((a, b) => a.a - b.a).forEach((h, k) => h.w.forEach((w, i) => {
         w.piece = k; if (!i) w.sp = true;
         if (w.at) { w.s = w.at.s; w.e = Math.max(w.at.e, w.s + 0.05); w.o = ws.length; ws.push(w) } else if (ws.length && !w.k.length && ws[ws.length - 1].piece === k) ws[ws.length - 1].t += (w.sp ? ' ' : '') + w.t;
@@ -492,16 +497,22 @@ const AutoSync = (() => {
       } else {
         const L = given.map(l => l.flatMap((w, i) => w.k.map(([m, c]) => [m, P[m].at[c], i])));
         kept.pairs = kept.pairs || pasted(x);
-        const rows = echo(timed(sung(P, L, T, thai ? { gain: 4.5, floor: -7 } : { gain: 5, floor: -8, hint: 15, heard: ws, words: given })), kept.pairs, r => bare(lines[r.l]));
+        const how = thai ? { gain: 4.5, floor: -7 } : { gain: 5, floor: -8, hint: 15, heard: ws, words: given }, first = timed(sung(P, L, T, how));
+        // place the lyrics again on each way of listening, and with stricter and looser rules. A line that lands elsewhere each time is a guess.
+        const again = thai ? [...each4.map(p => [[{ ...P[0], p }, null], {}]), [P, { floor: -5.5 }], [P, { gain: 3.5 }], [P, { gain: 5.5, floor: -9 }]] : [{ floor: -6 }, { floor: -10 }, { gain: 4 }, { gain: 6 }, { hint: 0 }, { hint: 30 }].map(o => [P, o]);
+        for (const r of first) r.votes = 0;
+        for (let i = 0; i < again.length; i++) { say('place', (i + 1) / (again.length + 1)); await new Promise(r => setTimeout(r)); const R = timed(sung(again[i][0], L, T, { ...how, ...again[i][1] })); for (const r of first) if (R.some(y => y.l === r.l && Math.abs(y.s - r.s) < 0.4)) r.votes++ }
+        each4 = []; odd = first.length > 3 && first.reduce((n, r) => n + r.votes, 0) < first.length * again.length * 0.5;
+        const rows = echo(first, kept.pairs, r => bare(lines[r.l]));
         if (!rows.length) throw new Error('ไม่ได้ยินเนื้อที่วางในเพลงนี้เลย เช็กว่าเป็นเนื้อของเพลงนี้ หรือลบเนื้อออกแล้วให้ระบบแกะเอง');
         // at least half of a line's words were also heard at that very time: no reason to doubt it
         const backed = r => { const g = given[r.l], s = r.w[0].s, e = r.w[r.w.length - 1].e, near = ws.filter(w => w.s > s - 0.6 && w.s < e + 0.6); let m = 0; g.forEach((w, i) => { if (r.at[i] && near.some(h => alike(bare(h.t), bare(w.t)) >= 0.8 && Math.abs(h.s - r.at[i].s) < 0.6)) m++ }); return m >= g.length / 2 };
         out = rows.map(r => lines[r.l]);
-        spans = rows.map(r => ({ s: r.s, e: r.e, q: r.q, low: !(ws.length && backed(r)) && (r.q < AutoSync.faint || r.e - r.s < 0.3) }));
+        spans = rows.map(r => ({ s: r.s, e: r.e, q: r.q, votes: r.votes, low: !(ws.length && backed(r)) && (r.votes <= (thai ? 3 : 4) || r.e - r.s < 0.3) }));
         lost = lines.filter((l, i) => L[i].length && !rows.some(r => r.l === i));
       }
-      return { lines: out, lost, deaf, spans, duration: buf.duration, words: ws.map(({ t, sp, s, e, piece, at }) => ({ t, sp, s, e, piece, q: at.q })), heard: heard.map(({ a, b, lang, text, q, extra }) => ({ a, b, lang, text, q, extra })) };
+      return { lines: out, lost, deaf, odd, spans, duration: buf.duration, words: ws.map(({ t, sp, s, e, piece, at }) => ({ t, sp, s, e, piece, q: at.q })), heard: heard.map(({ a, b, lang, text, q, extra }) => ({ a, b, lang, text, q, extra })) };
     } finally { if (me === runId) stop() }
   }
-  return { run, stop, have, LANG, EARS, patience: 25e3, wrong: 4, doubt: -6.5, sure: -3.5, faint: -4.2, _: { split, letters, lay, windows, sung, timed, pasted, echo, bare, alike } };
+  return { run, stop, have, LANG, EARS, patience: 25e3, wrong: 4, doubt: -6.5, sure: -3.5, _: { split, letters, lay, windows, sung, timed, pasted, echo, bare, alike } };
 })();

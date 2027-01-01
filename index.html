@@ -243,7 +243,7 @@ function show(s){
   if($('dlg').open)$('dlg').close();
   $('side').append($('help'));$('aNo').hidden=true;
   $('again').hidden=true;
-  if(s==='start')lost=[];
+  if(s==='start'){lost=[];odd=false}
   $('song').textContent=s==='start'?'':(audioFile?audioFile.name:syncedWith);
   $('hS').textContent=s==='work'?'วางตอนนี้ก็ทัน ส่วนที่ฟังไปแล้วไม่ต้องฟังใหม่':'ไม่มีก็ได้ แต่ถ้ามี คำและเวลาจะตรงกว่ามาก';
   if(s!=='work')document.title='Tap Sync ซับเพลงอัตโนมัติ';
@@ -399,7 +399,7 @@ async function start(){
       if(!L.lastChild||L.lastChild.dataset.full){L.append(document.createElement('p'));while(L.children.length>2)L.firstChild.remove()}
       const q=L.lastChild;if(more.typing!=null)q.textContent=more.typing;if(more.heard!=null){if(more.heard)q.textContent=more.heard;if(q.textContent)q.dataset.full=1}
     });
-    if(me!==runNo)return;clearInterval(beat);tick('end',0);learn();await arrive();if(me!==runNo)return;busy=false;lost=r.lost||[];deaf=!!r.deaf;
+    if(me!==runNo)return;clearInterval(beat);tick('end',0);learn();await arrive();if(me!==runNo)return;busy=false;lost=r.lost||[];deaf=!!r.deaf;odd=!!r.odd;
     // each line stays a moment after the last word, but never over the next one
     const sp=r.spans,nx=i=>{for(let k=i+1;k<sp.length;k++)if(sp[k])return sp[k].s;return r.duration};
     lines=r.lines;auto=!given.length;cues=sp.map((x,i)=>x?{s:+Math.max(0,x.s-.05).toFixed(2),e:+Math.max(x.s+.2,Math.min(x.e+.6,nx(i)-.06)).toFixed(2),...(x.low?{low:1}:{})}:null);
@@ -409,7 +409,7 @@ async function start(){
     fail('ทำซับเพลงนี้ไม่สำเร็จ',/decode/i.test(e.message+e.name)?'เปิดไฟล์เสียงนี้ไม่ได้ ลองไฟล์ mp3 หรือ wav':/fetch|network|โหลด|download/i.test(e.message)?'โหลดไฟล์ไม่ครบ เช็กอินเทอร์เน็ตแล้วกดลองใหม่ ส่วนที่โหลดแล้วไม่ต้องโหลดซ้ำ':e.message,'ลองใหม่');
   }
 }
-let used='',lost=[],deaf=false;
+let used='',lost=[],deaf=false,odd=false;
 function fail(t,d,go){clearInterval(beat);$('aT').textContent=t;$('aS').textContent='';$('aStop').hidden=true;$('steps').hidden=$('track').hidden=$('hearing').hidden=true;$('keep').textContent='';$('stuck').hidden=false;$('stuckT').textContent=d;$('aGo').textContent=go;document.title='Tap Sync'}
 $('aGo').addEventListener('click',start);
 $('aStop').addEventListener('click',()=>{stopRun();fail('หยุดไว้ก่อน','กดทำต่อได้ ส่วนที่ฟังแล้วยังอยู่','ทำต่อ')});
@@ -440,7 +440,7 @@ function render(){
   if(document.body.dataset.s!=='done')return;
   const miss=cues.filter(c=>!c).length,low=cues.filter(c=>!c||c.low).length,n=lines.length;
   $('sum').textContent=tapping?`แตะแล้ว ${n-miss} จาก ${n} บรรทัด`:`ได้ซับ ${n} บรรทัด`;
-  $('sumS').textContent=deaf&&!tapping?'ตัวแกะเนื้อเปิดไม่ได้บนเครื่องนี้ รอบนี้จึงจับเวลาจากเสียงอ่านอย่างเดียว ควรฟังเช็กทุกบรรทัด':low>n/2&&!tapping&&!miss?'ระบบฟังเพลงนี้ไม่ค่อยชัด '+(auto?'ใส่เนื้อจริงจะช่วยได้มาก':'เช็กว่าเนื้อตรงกับเพลงนี้'):auto?'แกะจากเสียงร้อง อาจมีคำผิด แก้ในบรรทัดได้เลย เวลาไม่เลื่อน':'แก้คำในบรรทัดได้เลย กดเวลาเพื่อฟังท่อนนั้น';
+  $('sumS').textContent=deaf&&!tapping?'ตัวแกะเนื้อเปิดไม่ได้บนเครื่องนี้ รอบนี้จึงจับเวลาจากเสียงอ่านอย่างเดียว ควรฟังเช็กทุกบรรทัด':odd&&!tapping?'เนื้อที่วางไม่ค่อยตรงกับที่ได้ยิน อาจเป็นเนื้อของเพลงอื่น ลองเช็กเนื้อก่อน':low>n/2&&!tapping&&!miss?'ระบบฟังเพลงนี้ไม่ค่อยชัด '+(auto?'ใส่เนื้อจริงจะช่วยได้มาก':'เช็กว่าเนื้อตรงกับเพลงนี้'):auto?'แกะจากเสียงร้อง อาจมีคำผิด แก้ในบรรทัดได้เลย เวลาไม่เลื่อน':'แก้คำในบรรทัดได้เลย กดเวลาเพื่อฟังท่อนนั้น';
   $('check').hidden=!low||tapping;$('chkT').textContent=`${low} บรรทัดที่ควรฟังเช็ก`;$('chk').disabled=!audioFile;
   $('lost').hidden=!lost.length||tapping;if(lost.length){$('lostT').textContent=`${lost.length} บรรทัดในเนื้อ ระบบไม่ได้ยินในเพลง เลยไม่ใส่ให้`;$('lostL').innerHTML=lost.map((t,i)=>`<button data-i="${i}">${esc(t)}</button>`).join('')}
   const sc=$('cues').scrollTop;drawing=true;
