@@ -329,10 +329,12 @@ const AutoSync = (() => {
         let A = lay(P, flat, 0, T); if (ws.length) { windows(flat, ws, A); if (flat.some(w => w.win)) A = lay(P, flat, 0, T) }
         if (!A.some(Boolean)) throw new Error('เนื้อยาวเกินความยาวเพลง หรือไม่มีตัวอักษรที่อ่านได้');
         flat.forEach((w, j) => w.at = A[j]); out = lines;
+        // at least half of a line's words were also heard at that very time: no reason to doubt it
+        const backed = g => { let m = 0; const near = ws.filter(w => w.s > g[0].at.s - 0.6 && w.s < g[g.length - 1].at.e + 0.6); for (const w of g) if (near.some(h => alike(bare(h.t), bare(w.t)) >= 0.8 && Math.abs(h.s - w.at.s) < 0.6)) m++; return m >= g.length / 2 };
         spans = given.map(l => {
           const g = l.filter(w => w.at); if (!g.length) return null;
           const s = g[0].at.s, f = Math.round(s * 50), h = lay(P, g.slice(0, 2).map(w => ({ ...w, k: w.k.slice(0, 5) })), f, Math.min(T, f + 60)).find(Boolean);
-          return { s, e: g[g.length - 1].at.e, low: -clear(l) - (h ? h.q : -9) / 2 > 4.8 };
+          return { s, e: g[g.length - 1].at.e, low: !backed(g) && ((ws.length && !g.some(w => w.k[0][0] === 0)) || -clear(l) - (h ? h.q : -9) / 2 > 4.8) };
         });
         for (let i = 0; i < spans.length;) {  // lines with nothing to listen for share the gap they sit in
           if (spans[i]) { i++; continue }
