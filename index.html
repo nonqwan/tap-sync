@@ -60,13 +60,22 @@ select{min-height:44px;max-width:100%;border:1px solid var(--line);border-radius
 #again{margin-top:20px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
 
 /* working */
-#work{flex:1;display:flex;flex-direction:column;justify-content:space-between;gap:22px;padding:clamp(20px,3.4vw,48px);min-height:0;overflow:auto}
-#work .big{font-size:clamp(34px,4.6vw,60px);font-weight:700;line-height:1.12}
+#work{flex:1;display:flex;flex-direction:column;justify-content:space-between;gap:16px;padding:clamp(20px,2.8vw,40px) clamp(20px,3.4vw,48px);min-height:0;overflow:auto}
+#work .big{font-size:clamp(28px,3.5vw,46px);font-weight:700;line-height:1.28}
+#prog{height:64px;flex:none}
 #aS{font-size:18px;margin-top:6px}
-#live{font-size:clamp(20px,2.1vw,28px);line-height:1.45;min-height:4.4em;display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden;max-height:8.7em}
-#live p{opacity:.65;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;flex:none}#live p:last-child{opacity:1}
-.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;list-style:none;padding:0;margin:12px 0 0;font-size:15px}
-.steps li{opacity:.72}.steps li.on{opacity:1;font-weight:600}
+#hearing>p{font-size:15px;margin-bottom:4px}
+#live{font-size:clamp(18px,1.7vw,23px);line-height:1.5}
+#live p{opacity:.7;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow:hidden}#live p:last-child{opacity:1;-webkit-line-clamp:2}
+#steps{list-style:none;padding:0;margin:0;display:grid;gap:2px}
+#steps li{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:0 10px;align-items:center;min-height:32px;opacity:.86}
+#steps li.on{opacity:1;font-weight:600;font-size:18px}#steps li.ok{opacity:1}#stuck:not([hidden])~#hearing{display:none}
+#steps i{width:14px;height:14px;border:2px solid #fff;border-radius:50%;justify-self:center}
+#steps .ok i{border:0;width:15px;height:8px;border-left:3px solid #fff;border-bottom:3px solid #fff;border-radius:0;transform:translateY(-2px) rotate(-45deg)}
+#steps .on i{background:#fff;animation:beat 1.1s ease-in-out infinite alternate}@keyframes beat{from{transform:scale(.55)}to{transform:scale(1.1)}}
+#steps b{grid-column:2/-1;height:8px;border-radius:4px;background:#ff8d92;overflow:hidden;margin:2px 0 8px}#steps b u{display:block;height:100%;background:#fff;border-radius:4px;transition:width .4s}
+#steps b.open u{width:30%!important;animation:slide 1.4s linear infinite}@keyframes slide{from{transform:translateX(-100%)}to{transform:translateX(340%)}}
+#stuck{background:#fff;color:#1a1216;border-radius:8px;padding:12px 12px 12px 18px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}#stuck span{flex:1 1 14em}.field #stuck button{background:var(--red);border:0;font-weight:600}
 .wave{width:100%;height:104px;display:block}
 .foot{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between}
 .field button{background:none;border-color:#ffffff90;color:#fff}.field button:hover{background:var(--deep)}
@@ -163,13 +172,15 @@ select{min-height:44px;max-width:100%;border:1px solid var(--line);border-radius
     <h2>โยนเพลงมา เดี๋ยวใส่ซับให้</h2>
     <p id="dropS">ระบบฟังเสียงร้อง แกะเนื้อ และจับเวลาให้เอง ได้ไฟล์ .srt ไปใส่ YouTube เพลงอยู่ในเครื่องคุณตลอด</p>
     <span class="btn">เลือกไฟล์เพลง</span>
+    <p id="first" style="font-size:16px" hidden></p>
   </label>
   <div id="work" hidden>
-    <div><h2 class="big" id="aT" aria-live="polite"></h2><p id="aS"></p></div>
-    <div aria-hidden="true"><p id="draft" style="font-size:15px;margin-bottom:6px" hidden>ร่างแรกที่ได้ยิน ยังแก้ต่อ</p><div id="live"></div></div>
-    <div><canvas class="wave" id="prog" role="img" aria-label="ความคืบหน้า"></canvas>
-      <ol class="steps" id="steps"><li>แยกเสียงร้อง</li><li>ฟังเนื้อ</li><li>จับเวลา</li></ol></div>
-    <div class="foot"><span id="keep">เปิดแท็บนี้ค้างไว้ ไปทำอย่างอื่นได้ ดูเปอร์เซ็นต์ที่ชื่อแท็บ</span><span><button id="aStop">หยุด</button> <button id="aGo" hidden></button></span></div>
+    <div><h2 class="big" id="aT" aria-live="polite"></h2><p id="aS" class="tnum"></p></div>
+    <div id="stuck" hidden><span id="stuckT"></span><button id="aGo"></button></div>
+    <ol id="steps"></ol>
+    <div id="hearing" aria-hidden="true" hidden><p>ร่างแรกที่ได้ยิน ยังแก้ต่อ</p><div id="live"></div></div>
+    <canvas class="wave" id="prog" role="img" aria-label="ความคืบหน้าทั้งเพลง"></canvas>
+    <div class="foot"><span id="keep" class="tnum"></span><button id="aStop">หยุด</button></div>
   </div>
   <div id="view" hidden>
     <div id="stage"><video id="vid" playsinline></video><div id="sub"></div></div>
@@ -282,43 +293,90 @@ const picked=el=>[...document.querySelectorAll('#langs input:checked')].map(x=>e
 
 // ---- the automatic part ----
 function stopRun(){if(busy){runNo++;busy=false;AutoSync.stop()}}
-const PART=[[/อ่านไฟล์|ตัวแยก|แยกเสียง/,0,0,.22],[/แกะเนื้อเพลงจาก/,1,.22,.68],[/หลายภาษา/,1,.3,.85],[/ฟังซ้ำ/,1,.72,.82],[/ยังไม่มีคำ/,1,.82,.93],[/จับเวลา/,2,.68,.74],[/วางเนื้อ/,2,.96,.98]];
+const MB=b=>b>=1e9?(b/1e9).toFixed(1)+' GB':Math.round(b/1e6)+' MB',mins=t=>{t=Math.max(0,Math.round(t/1e3));return Math.floor(t/60)+':'+String(t%60).padStart(2,'0')};
+// every step is on the list from the start; `keys` are the names the engine reports
+const PLAN=[
+  {keys:['read','get-split','get-engine'],t:'โหลดตัวแยกเสียงร้อง',size:39.4e6,get:1},
+  {keys:['split'],t:'แยกเสียงร้องออกจากดนตรี',part:[0,.22]},
+  {keys:['get-ear'],t:'โหลดตัวแกะเนื้อ',get:1},
+  {keys:['words','again'],t:'ฟังแล้วแกะเนื้อ',part:[.22,.7]},
+  {keys:['get-thai','get-world'],t:'โหลดตัวจับเวลา',size:449.7e6,get:1},
+  {keys:['time','place'],t:'จับเวลาแล้ววางซับ',part:[.7,.97]}];
+let W=null,beat=null;
+function begin(){
+  clearInterval(beat);const big=$('qual').value==='fine';
+  W={at:-1,t0:Date.now(),last:Date.now(),longest:0,done:new Set(),p:0,more:{},key:'read',speed:[],work:0,mark:Date.now(),from:null};overall=0;
+  PLAN[2].size=AutoSync.EARS[$('qual').value].mb*1e6;PLAN.forEach(s=>s.kept=false);
+  try{PLAN[2].kept=!!localStorage.getItem('tapsync-ear-'+$('qual').value)}catch(e){}
+  const me=W;AutoSync.have().then(h=>{if(W!==me)return;PLAN[0].kept=h.split;PLAN[4].kept=h.thai&&h.world;draw()}).catch(()=>{});
+  $('stuck').hidden=true;$('hearing').hidden=true;$('live').innerHTML='';$('aStop').hidden=false;$('steps').hidden=$('prog').hidden=false;
+  beat=setInterval(draw,1000);draw();
+}
+function tick(key,p,more){
+  const now=Date.now(),at=PLAN.findIndex(s=>s.keys.includes(key)),s=PLAN[at];if(at<0)return;
+  W.longest=Math.max(W.longest,key===W.key&&!W.more.opening?now-W.last:0);
+  if(!PLAN[W.at]?.get&&W.at>=0)W.work+=now-W.mark;W.mark=now;
+  if(at!==W.at){for(let i=0;i<at;i++)W.done.add(i);W.at=at;W.speed=[];W.longest=0;if(PLAN[at].keys[0]==='words')try{localStorage.setItem('tapsync-ear-'+$('qual').value,1)}catch(e){}}
+  if(key!==W.key)W.speed=[];
+  W.key=key;W.p=Math.min(1,p||0);W.more=more||{};W.last=now;
+  if(s.part){let q=W.p;if(key==='again')q=.85+.15*q;else if(key==='place')q=1;else if(key==='time'||key==='words')q*=.85;overall=Math.max(overall,s.part[0]+(s.part[1]-s.part[0])*q);if(!W.from&&at>1)W.from={o:overall,w:W.work}}
+  if(W.more.of){W.speed.push([now,W.more.got]);while(W.speed.length>2&&now-W.speed[0][0]>8e3)W.speed.shift()}
+  draw();
+}
+const SAY={read:'กำลังอ่านไฟล์เพลง',split:'กำลังแยกเสียงร้อง',words:'กำลังฟังแล้วแกะเนื้อ',again:'กำลังฟังซ้ำท่อนที่ไม่ชัด',time:'กำลังจับเวลา',place:'กำลังวางซับลงเพลง'};
+function draw(){
+  if(!W||!busy)return;const now=Date.now(),s=PLAN[Math.max(0,W.at)],m=W.more,quiet=now-W.last,pc=Math.round(W.p*100),get=/^get/.test(W.key);
+  $('aT').textContent=(get?'กำลัง'+s.t:m.opening?'กำลังเปิด'+(s.keys[0]==='split'?'ตัวแยกเสียงร้อง':s.keys[0]==='words'?'ตัวแกะเนื้อ':'ตัวจับเวลา'):SAY[W.key])+(W.key==='read'||W.key==='place'||m.opening?'':` ${pc}%`);
+  let d='';
+  if(get&&m.again)d='เน็ตสะดุด กำลังต่อใหม่ให้เอง';
+  else if(get){
+    const a=W.speed[0],b=W.speed[W.speed.length-1],v=a&&b[0]>a[0]?(b[1]-a[1])/(b[0]-a[0])*1e3:0;
+    d=`${MB(m.got||0)} จาก ${MB(m.of||s.size)}`+(v>1e4&&quiet<6e3?` · ${(v/1e6).toFixed(1)} MB/วิ · ${(left=>left<60?left<2?'ใกล้ครบแล้ว':`เหลือราว ${Math.ceil(left)} วิ`:`เหลือราว ${Math.ceil(left/60)} นาที`)((m.of-m.got)/v)}`:'');
+  }else if(m.opening)d='โหลดครบแล้ว กำลังเตรียมใช้งาน อาจนิ่งได้ราวหนึ่งนาที';
+  else if(W.key==='read')d='ไฟล์ใหญ่ใช้เวลาสักครู่';
+  else{
+    const w=W.work+(now-W.mark),f=W.from,left=f&&overall-f.o>.05?(w-f.w)/(overall-f.o)*(1-overall):overall>.03&&!f?w*(1/overall-1):0;
+    d=[m.n?`ช่วงที่ ${m.i} จาก ${m.n}`:'',overall>.92?'ใกล้เสร็จแล้ว':left?`ทั้งหมดเหลือราว ${Math.ceil(left*1.3/6e4)} นาที ไม่รวมเวลาโหลด`:''].filter(Boolean).join(' · ')||'กำลังประเมินเวลา';
+  }
+  $('aS').textContent=d;
+  const H=PLAN.map((x,i)=>{const on=i===W.at||W.at<0&&!i,ok=!on&&W.done.has(i),note=x.get?(on&&get?'':x.kept?'มีในเครื่องแล้ว':MB(x.size)):'';
+    return `<li class="${on?'on':ok?'ok':''}"><i></i><span>${W.key==='read'&&on?'อ่านไฟล์เพลง':x.t}</span><span class="tnum">${note}</span>${on?`<b class="${m.opening||W.key==='read'||W.key==='place'?'open':''}"><u style="width:${pc}%"></u></b>`:''}</li>`}).join('');
+  const key=H.replace(/width:\d+%/,'');if($('steps').dataset.k!==key){$('steps').innerHTML=H;$('steps').dataset.k=key}else{const u=$('steps').querySelector('u');if(u)u.style.width=pc+'%'}
+  // still for longer than this step ever is: say so and offer a way on
+  const limit=get?6e4:m.opening||W.key==='read'||W.key==='place'?18e4:Math.max(12e4,W.longest*4),dead=quiet>limit;
+  $('stuck').hidden=!dead;
+  if(dead){$('stuckT').textContent=`นิ่งมา ${mins(quiet)} นาทีแล้ว น่าจะค้าง${get?' เช็กเน็ตก่อน':s.keys[0]==='words'&&$('qual').value==='fine'?' ถ้าค้างซ้ำ เปลี่ยนตัวฟังเพลงเป็นแบบเบาเครื่อง':''}`;$('aGo').textContent='ทำต่อจากที่ค้าง'}
+  $('keep').textContent=`ทำมาแล้ว ${mins(now-W.t0)} นาที · `+(quiet>1e4&&!dead?`ขยับล่าสุด ${Math.round(quiet/1e3)} วิที่แล้ว ขั้นนี้นิ่งได้เป็นพัก ๆ`:dead?'':'เปิดแท็บนี้ค้างไว้ ไปทำอย่างอื่นได้');
+  document.title=dead?'น่าจะค้าง Tap Sync':`${get?'โหลด ':''}${get?pc:Math.round(overall*100)}% Tap Sync`;paintProg();
+}
 async function start(){
   if(phone){
     const L=clean(lyr.value);
     if(!L.length){show('start');toast('มือถือฟังเพลงเองไม่ไหว วางเนื้อก่อน แล้วแตะเวลาเอง หรือเปิดในคอม');return}
     lines=L;cues=L.map(()=>null);syncedWith=audioFile.name;auto=false;save();show('done');setTap(true);return;
   }
-  stopRun();const me=++runNo,given=clean(lyr.value),file=audioFile,t0=Date.now();let load=0,mark=t0,wasLoad=false,step=0,from=null;busy=true;overall=0;
-  show('work');$('live').innerHTML='';$('draft').hidden=true;$('aStop').hidden=false;$('aGo').hidden=true;$('keep').hidden=false;
-  used=JSON.stringify([given,picked(),$('qual').value]);
-  const tick=(what,p)=>{
-    const now=Date.now(),dl=/^โหลดตัว/.test(what);if(wasLoad)load+=now-mark;mark=now;wasLoad=dl;
-    const r=PART.find(r=>r[0].test(what));if(r&&!dl){overall=Math.max(overall,r[2]+(r[3]-r[2])*Math.min(1,p||0));step=r[1]}
-    const pc=Math.round(overall*100),spent=now-t0-load;if(!from||step&&!from.s)from={s:step,o:overall,t:spent};const did=overall-from.o,all=overall>.1&&!(from.s&&spent<2e4)?spent*(1/overall-1)/6e4:null,left=from.s&&did>.08?(spent-from.t)/did*(1-overall)/6e4:all;
-    $('aT').textContent=dl&&/ครั้งแรก/.test(what)?`กำลังโหลด ${Math.round((p||0)*100)}%`:`กำลังทำซับ ${pc}%`;
-    $('aS').textContent=dl?what.replace('ครั้งแรกครั้งเดียว','ทำครั้งเดียว เก็บไว้ในเครื่อง'):/หลายภาษา/.test(what)?'กำลังฟังซ้ำทีละวลี ให้ได้ภาษาที่ถูก':left==null?'กำลังประเมินเวลา':overall>.9?'ใกล้เสร็จแล้ว':`เหลือราว ${Math.ceil(left*1.5)} นาที`;
-    [...$('steps').children].forEach((li,i)=>li.className=i===step?'on':'');
-    document.title=`${pc}% Tap Sync`;paintProg();
-  };
+  stopRun();const me=++runNo,given=clean(lyr.value),file=audioFile;busy=true;
+  show('work');begin();used=JSON.stringify([given,picked(),$('qual').value]);
   try{
-    const r=await AutoSync.run(file,given,{langs:picked(),quality:$('qual').value},(what,p,heard)=>{
+    const r=await AutoSync.run(file,given,{langs:picked(),quality:$('qual').value},(key,p,more)=>{
       if(me!==runNo)return;
-      if(what)return tick(what,p);
-      if(heard){$('draft').hidden=false;const q=document.createElement('p');q.textContent=heard;$('live').append(q);while($('live').children.length>3)$('live').firstChild.remove()}
+      if(key)return tick(key,p,more);
+      const now=Date.now();W.last=now;const L=$('live');$('hearing').hidden=false;
+      if(!L.lastChild||L.lastChild.dataset.full){L.append(document.createElement('p'));while(L.children.length>2)L.firstChild.remove()}
+      const q=L.lastChild;if(more.typing!=null)q.textContent=more.typing;if(more.heard!=null){if(more.heard)q.textContent=more.heard;if(q.textContent)q.dataset.full=1}
     });
-    if(me!==runNo)return;busy=false;
+    if(me!==runNo)return;busy=false;clearInterval(beat);
     // each line stays a moment after the last word, but never over the next one
     const sp=r.spans,nx=i=>{for(let k=i+1;k<sp.length;k++)if(sp[k])return sp[k].s;return r.duration};
     lines=r.lines;auto=!given.length;cues=sp.map((x,i)=>x?{s:+Math.max(0,x.s-.05).toFixed(2),e:+Math.max(x.s+.2,Math.min(x.e+.6,nx(i)-.06)).toFixed(2),...(x.low?{low:1}:{})}:null);
     $('off').value=0;syncedWith=file.name;past=[];openRow=-1;save();show('done');document.title='เสร็จแล้ว Tap Sync';
   }catch(e){
     if(me!==runNo)return;busy=false;console.log('autosync',e);
-    fail('ทำซับเพลงนี้ไม่สำเร็จ',/decode/i.test(e.message+e.name)?'เปิดไฟล์เสียงนี้ไม่ได้ ลองไฟล์ mp3 หรือ wav':/fetch|network|load/i.test(e.message)?'โหลดตัวฟังเพลงไม่ครบ เช็กอินเทอร์เน็ตแล้วลองใหม่':e.message,'ลองใหม่');
+    fail('ทำซับเพลงนี้ไม่สำเร็จ',/decode/i.test(e.message+e.name)?'เปิดไฟล์เสียงนี้ไม่ได้ ลองไฟล์ mp3 หรือ wav':/fetch|network|โหลด|download/i.test(e.message)?'โหลดไฟล์ไม่ครบ เช็กอินเทอร์เน็ตแล้วกดลองใหม่ ส่วนที่โหลดแล้วไม่ต้องโหลดซ้ำ':e.message,'ลองใหม่');
   }
 }
 let used='';
-function fail(t,s,go){$('aT').textContent=t;$('aS').textContent=s;$('aStop').hidden=true;$('keep').hidden=true;$('aGo').hidden=false;$('aGo').textContent=go;document.title='Tap Sync'}
+function fail(t,d,go){clearInterval(beat);$('aT').textContent=t;$('aS').textContent='';$('aStop').hidden=true;$('steps').hidden=$('prog').hidden=$('hearing').hidden=true;$('keep').textContent='';$('stuck').hidden=false;$('stuckT').textContent=d;$('aGo').textContent=go;document.title='Tap Sync'}
 $('aGo').addEventListener('click',start);
 $('aStop').addEventListener('click',()=>{stopRun();fail('หยุดไว้ก่อน','กดทำต่อได้ ส่วนที่ฟังแล้วยังอยู่','ทำต่อ')});
 // lyrics or language given while it works, or afterwards
@@ -463,6 +521,8 @@ $('langs').innerHTML=Object.entries({th:'ไทย',en:'อังกฤษ',ja:'
 $('art').innerHTML=Array.from({length:44},(_,i)=>{const v=18+70*Math.abs(Math.sin(i*.37)*Math.cos(i*.13+.6))+12*Math.abs(Math.sin(i*2.3));return `<i${i>27?' class="q"':''} style="height:${Math.min(100,v).toFixed(0)}%"></i>`}).join('');
 if(phone)$('dropS').textContent='ให้ระบบทำซับเองต้องเปิดในคอม บนมือถือวางเนื้อ เลือกเพลง แล้วแตะเวลาเองได้';
 (async()=>{const g=navigator.gpu&&await navigator.gpu.requestAdapter().catch(()=>null);if(!g&&(navigator.hardwareConcurrency||2)<8||(navigator.deviceMemory||8)<8)$('qual').value='fast'})();
+const cost=async()=>{if(phone)return;const q=$('qual').value,h=await AutoSync.have();let b=(h.split?0:39.4e6)+(h.thai?0:218.4e6)+(h.world?0:231.3e6);try{if(!localStorage.getItem('tapsync-ear-'+q))b+=AutoSync.EARS[q].mb*1e6}catch(e){}$('first').hidden=!b;$('first').textContent=`ครั้งแรกต้องโหลดตัวฟังเพลงรวมราว ${MB(b)} เก็บไว้ในเครื่อง ครั้งหน้าไม่ต้องโหลดอีก`};
+$('qual').addEventListener('change',cost);setTimeout(cost,600);
 try{const d=JSON.parse(localStorage.getItem('tapsync3')||'null');if(d&&d.l){lines=d.l.split('\n');cues=lines.map((_,i)=>(d.c||[])[i]||null);if(d.o!=null)$('off').value=d.o;syncedWith=d.f||'';auto=!!d.a;if(!cues.some(Boolean)){lyr.value=d.l;lines=[];cues=[]}}}catch(e){}
 show(cues.some(Boolean)?'done':'start');
 }

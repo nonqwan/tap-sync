@@ -7,17 +7,33 @@ const AutoSync = (() => {
     async get(k) { try { const db = await this.open(); return await new Promise((ok, no) => { const r = db.transaction('m').objectStore('m').get(k); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) }) } catch (e) { return null } },
     async put(k, v) { try { const db = await this.open(); await new Promise((ok, no) => { const t = db.transaction('m', 'readwrite'); t.objectStore('m').put(v, k); t.oncomplete = ok; t.onerror = t.onabort = () => no(t.error) }) } catch (e) { } }
   };
-  async function model(name, progress) {
-    const n = PARTS[name], bufs = [];
+  const SIZE = { split: 27580606, thai: 218365523, world: 231333866, engine: 11815498 };
+  // one file, counted byte by byte. Twenty-five seconds without a byte means the line is dead: drop it and ask again.
+  async function pull(path, got) {
+    for (let go = 0; ; go++) {
+      const stop = new AbortController(); let t; const wait = () => { clearTimeout(t); t = setTimeout(() => stop.abort(), AutoSync.patience) };
+      try {
+        wait(); const r = await fetch(path, { signal: stop.signal }); if (!r.ok) throw new Error('HTTP ' + r.status);
+        const rd = r.body.getReader(), L = []; let n = 0;
+        for (;;) { const { done, value } = await rd.read(); if (done) break; wait(); L.push(value); n += value.length; got(n) }
+        const all = new Uint8Array(n); let o = 0; for (const c of L) { all.set(c, o); o += c.length } return all.buffer;
+      } catch (e) { got(0, true); if (go >= 4) throw new Error('โหลดตัวฟังเพลงไม่ครบ'); await new Promise(r => setTimeout(r, 1000 * (go + 1))) } finally { clearTimeout(t) }
+    }
+  }
+  // tell(bytes so far, bytes in all, trying again?)
+  async function model(name, tell) {
+    const n = PARTS[name], bufs = []; let had = 0; tell(0, SIZE[name]);
     for (let i = 0; i < n; i++) {
       const path = `m/${name}-${String(i).padStart(2, '0')}.bin`;
       let b = await cache.get(path);
-      if (!b) { const r = await fetch(path); if (!r.ok) throw new Error('โหลดตัวฟังเพลงไม่ครบ'); b = await r.arrayBuffer(); await cache.put(path, b) }
-      bufs.push(b); progress((i + 1) / n);
+      if (!b) { b = await pull(path, (k, again) => tell(had + k, SIZE[name], again)); await cache.put(path, b) }
+      bufs.push(b); had += b.byteLength; tell(had, SIZE[name]);
     }
     // the parts are one gzip file cut into pieces
     return new Uint8Array(await new Response(new Blob(bufs).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
   }
+  // which big files are already on this computer
+  async function have() { const o = {}; for (const k of Object.keys(PARTS)) { o[k] = true; for (let i = 0; i < PARTS[k] && o[k]; i++) { try { const db = await cache.open(), key = `m/${k}-${String(i).padStart(2, '0')}.bin`; o[k] = !!await new Promise((ok, no) => { const r = db.transaction('m').objectStore('m').count(key); r.onsuccess = () => ok(r.result); r.onerror = no }) } catch (e) { o[k] = false } } } return o }
   function spawn() {
     const w = new Worker('engine.js'), wait = new Map(); let id = 0;
     w.onmessage = e => { const p = wait.get(e.data.id); wait.delete(e.data.id); e.data.error ? p.no(new Error(e.data.error)) : p.ok(e.data) };
@@ -150,22 +166,30 @@ const AutoSync = (() => {
   let ear = null;
   // the same few words over and over is the model stuck, not a chorus
   const unstick = t => t.replace(/(.{2,40}?)\1{5,}/gu, '$1$1');
-  async function openEar(x, quality, say) {
+  async function openEar(x, quality, say, report) {
     const { Wllama } = await import(new URL('lib/wllama.js', document.baseURI).href), E = EARS[quality];
+    let late = 0, stuck = null;
     const make = async gpu => {
       const w = new Wllama({ default: new URL('lib/wllama.wasm', document.baseURI).href }, { suppressNativeLog: true }); ear = w;
-      await w.loadModelFromUrl({ url: E.url, mmprojUrl: E.mm }, { n_ctx: 2048, n_threads: Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 2) - 1)), ...(gpu ? {} : { n_gpu_layers: 0 }), progressCallback: ({ loaded, total }) => say(`โหลดตัวแกะเนื้อ (ครั้งแรกครั้งเดียว ${(E.mb / 1000).toFixed(1)} GB)`, loaded / total) });
+      const ready = w.loadModelFromUrl({ url: E.url, mmprojUrl: E.mm }, { n_ctx: 2048, n_threads: Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 2) - 1)), ...(gpu ? {} : { n_gpu_layers: 0 }), progressCallback: ({ loaded, total }) => { const got = Math.min(loaded, total || loaded), of = total || E.mb * 1e6; if (got >= of) { say('words', 0, { opening: true }); if (gpu && !late) late = setTimeout(() => stuck && stuck(new Error('gpu')), 12e4) } else say('get-ear', got / of, { got, of }) } });
+      ready.catch(() => { });
+      try { await Promise.race([ready, new Promise((_, no) => stuck = no)]) } finally { clearTimeout(late); stuck = null }
       return w;
     };
-    let gpu = !!(navigator.gpu && await navigator.gpu.requestAdapter().catch(() => null)), w; say('เปิดตัวแกะเนื้อ', 1);
-    const cpu = async () => { try { await ear.exit() } catch (_) { } gpu = false; return make(false) };
+    let gpu = !!(navigator.gpu && await navigator.gpu.requestAdapter().catch(() => null)), w; say('words', 0, { opening: true });
+    const cpu = async () => { try { await Promise.race([ear.exit(), new Promise(r => setTimeout(r, 4000))]) } catch (_) { } gpu = false; return make(false) };
     try { w = await make(gpu) } catch (e) { if (!gpu) throw e; w = await cpu() }
+    say('words', 0, { first: true });
     // seconds a..b of the voice -> what is sung. `lang` makes it write in that language; without it the model decides.
     const once = async (a, b, lang, among) => {
       const messages = [{ role: 'system', content: '' }, { role: 'user', content: [{ type: 'audio', data: wav(x.subarray(Math.round(a * SR), Math.round(b * SR))) }] }];
       if (lang) messages.push({ role: 'assistant', content: `language ${LANG[lang]}<asr_text>` });
-      const r = await w.createChatCompletion({ messages, max_tokens: Math.min(260, 40 + Math.round((b - a) * 11)), temperature: 0, ...(among ? { logit_bias: Object.keys(TOKEN).map(l => [TOKEN[l], among.includes(l) ? LEAN[l] || 0 : -100]) } : {}) });
-      const raw = r.choices[0].message.content || '', m = /^\s*(?:language\s+([^<]*))?<asr_text>([\s\S]*)$/.exec(raw);
+      let raw = '', alive; const live = new Promise((_, no) => { alive = () => { clearTimeout(live_); if (gpu) live_ = setTimeout(() => no(new Error('gpu')), 15e4) } }); let live_; alive();
+      const made = w.createChatCompletion({ messages, stream: true, onData: c => { const d = c.choices && c.choices[0] && c.choices[0].delta; if (d && d.content) { raw += d.content; alive(); if (lang || raw.includes('<asr_text>')) report(null, 0, { typing: raw.replace(/^[\s\S]*<asr_text>/, '') }) } }, max_tokens: Math.min(260, 40 + Math.round((b - a) * 11)), temperature: 0, ...(among ? { logit_bias: Object.keys(TOKEN).map(l => [TOKEN[l], among.includes(l) ? LEAN[l] || 0 : -100]) } : {}) });
+      // a graphics card that stays silent for two and a half minutes will not answer: the processor takes over
+      made.catch(() => { }); live.catch(() => { });
+      try { await Promise.race([made, live]) } finally { clearTimeout(live_) }
+      const m = /^\s*(?:language\s+([^<]*))?<asr_text>([\s\S]*)$/.exec(raw);
       const text = unstick((m ? m[2] : raw).replace(/<[^>]*>/g, '').trim());
       return { a, b, lang: tongue(text, lang || NAME[((m && m[1]) || '').split(',')[0].trim()] || ''), said: ((m && m[1]) || '').split(',')[0].trim(), text };
     };
@@ -197,10 +221,11 @@ const AutoSync = (() => {
 
   // lines: lyric lines, or [] to have them written down. langs: [] = find out by listening.
   async function run(file, lines, { langs = [], quality = 'fine' } = {}, report) {
-    stop(); const me = runId, say = (t, p) => { if (me !== runId) throw new Error('stopped'); report(t, p) };
+    stop(); const me = runId, say = (step, p, more) => { if (me !== runId) throw new Error('stopped'); report(step, p, more || {}) };
+    const bytes = step => (got, of, again) => say(step, got / of, { got, of, again });
     const cores = navigator.hardwareConcurrency || 2, mem = navigator.deviceMemory || 4, n = mem >= 8 && cores >= 8 ? 3 : mem >= 8 && cores >= 4 ? 2 : 1;
     try {
-      say('อ่านไฟล์เพลง', 0);
+      say('read', 0);
       const ac = new OfflineAudioContext(2, 1, 44100), buf = await ac.decodeAudioData(await file.arrayBuffer());
       const L0 = buf.getChannelData(0), R0 = buf.numberOfChannels > 1 ? buf.getChannelData(1) : L0, len = buf.length;
       pool = Array.from({ length: n }, spawn);
@@ -211,7 +236,9 @@ const AutoSync = (() => {
       }
       const LT = await Promise.all(['thai', 'world'].map(async k => (await fetch(`m/letters-${k}.json`)).json()));
       if (!kept || kept.file !== file) {
-        const vm = await model('split', p => say('โหลดตัวแยกเสียงร้อง', p));
+        const vm = await model('split', bytes('get-split'));
+        await pull('ort-wasm-simd-threaded.wasm', (got, again) => say('get-engine', got / SIZE.engine, { got, of: SIZE.engine, again }));
+        say('split', 0, { opening: true });
         await Promise.all(pool.map(w => w.call({ op: 'load', name: 'vocal', model: vm.slice().buffer })));
 
         const jobs = []; for (let p = 0; p < len; p += STEP) jobs.push(p);
@@ -221,7 +248,7 @@ const AutoSync = (() => {
           const l = new Float32Array(SEP), r = new Float32Array(SEP); l.set(L0.subarray(p, p + SEP)); r.set(R0.subarray(p, p + SEP));
           const o = await w.call({ op: 'separate', l, r }, [l.buffer, r.buffer]);
           for (let i = 0; i < SEP && p + i < len; i++) { vL[p + i] += o.l[i] * fade[i]; vR[p + i] += o.r[i] * fade[i]; wt[p + i] += fade[i] }
-        }, p => say('แยกเสียงร้องออกจากดนตรี', p));
+        }, p => say('split', p));
         await Promise.all(pool.map(w => w.call({ op: 'free' })));
         const oc = new OfflineAudioContext(1, Math.ceil(len / 44100 * SR), SR), vb = oc.createBuffer(1, len, 44100), mono = vb.getChannelData(0);
         for (let i = 0; i < len; i++) mono[i] = (vL[i] + vR[i]) / 2 / Math.max(wt[i], 1e-6);
@@ -250,12 +277,12 @@ const AutoSync = (() => {
         const cols = [nothing, space, ...keep.map(c => A[c])], C = cols.length, p = new Float32Array(T * C).fill(-20), at = Object.fromEntries(keep.map((c, i) => [c, i + 2]));
         for (let t = 0; t < T; t++) p[t * C] = 0;
         const name = m ? 'world' : 'thai';
-        if (inUse !== name) { const am = await model(name, q => say(m ? 'โหลดตัวจับเวลาภาษาอื่น (ครั้งแรกครั้งเดียว 231 MB)' : 'โหลดตัวจับเวลาภาษาไทย (ครั้งแรกครั้งเดียว 218 MB)', q)); for (const w of pool) await w.call({ op: 'load', name: 'align', model: am.slice().buffer }); inUse = name }
+        if (inUse !== name) { const am = await model(name, bytes('get-' + name)); say('time', 0, { opening: true }); for (const w of pool) await w.call({ op: 'load', name: 'align', model: am.slice().buffer }); inUse = name }
         await each(pool, wins, async (w, [a, b, s, end]) => {
           const c = new Float32Array(Math.max(b - a, 4000)); c.set(x.subarray(a, b));
           const o = (await w.call({ op: 'letters', x: c, cols, norm }, [c.buffer])).p, off = (s - a) / 320, t0 = s / 320;
           for (let t = 0; t < (end - s) / 320 && t0 + t < T && (off + t + 1) * C <= o.length; t++) p.set(o.subarray((off + t) * C, (off + t + 1) * C), (t0 + t) * C);
-        }, q => say('ฟังเสียงร้องแล้วจับเวลา', q));
+        }, q => say('time', q));
         P[m] = { p, C, at };
       }
       const ready = async list => { for (const m of [0, 1]) { const need = new Set(list.flat().flatMap(w => w.k.filter(k => k[0] === m).map(k => k[1]))); if ([...need].some(c => !P[m] || !(c in P[m].at))) await hear(m, need) } };
@@ -274,11 +301,11 @@ const AutoSync = (() => {
           let k = [quality, a, b, lang, among].join('|');
           // heard before without being told the language, and it was this one: same words
           if (!said.has(k) && lang && !among) { const f = [quality, a, b, null, undefined].join('|'); if (said.has(f) && said.get(f).lang === lang) k = f }
-          if (!said.has(k)) { real_ = real_ || await openEar(xm, quality, say); said.set(k, await real_(a, b, lang, among)) }
-          const h = { ...said.get(k) }; if (me === runId) report(null, 0, h.text); return h;
+          if (!said.has(k)) { real_ = real_ || await openEar(xm, quality, say, (...a) => me === runId && report(...a)); said.set(k, await real_(a, b, lang, among)) }
+          const h = { ...said.get(k) }; if (me === runId) report(null, 0, { heard: h.text }); return h;
         };
         const C = cuts(x), one = langs.length === 1 ? langs[0] : null, real = h => /\p{L}/u.test(h.text); let i = 0;
-        if (langs.length < 2) for (const [a, b] of C) { say('แกะเนื้อเพลงจากเสียงร้อง', i++ / C.length); const h = await ask(a, b, one); if (real(h)) heard.push(h) }
+        if (langs.length < 2) for (const [a, b] of C) { say('words', i / C.length, { i: ++i, n: C.length }); const h = await ask(a, b, one); if (real(h)) heard.push(h) }
         await fit(heard);
         const sum = {}; for (const h of heard) sum[h.lang] = (sum[h.lang] || 0) + width(h.text) * (h.q > -3 ? 1 : 0.2);
         const allowed = l => !langs.length || langs.includes(l), main = Object.keys(sum).filter(l => l && allowed(l)).sort((a, b) => sum[b] - sum[a])[0] || langs[0];
@@ -291,7 +318,7 @@ const AutoSync = (() => {
           // a stretch with two languages makes the letter model deaf to one of them, so it gets one phrase at a time too
           wins = []; let q = 0; const win = (a, b) => { a = Math.round(a * 50) * 320; b = Math.min(x.length, Math.round(b * 50) * 320); for (; b - a > 0; a += 24 * SR) wins.push([a, Math.min(b, a + 24 * SR), a, Math.min(b, a + 24 * SR)]) };
           for (const [a, b] of F) { if (a - q > 0.5) win(q, a); win(Math.max(a, q), b); q = Math.max(q, b) } if (x.length / SR - q > 0.5) win(q, x.length / SR); P[0] = P[1] = null;
-          for (const [a, b] of F) { say('แกะเนื้อเพลงหลายภาษา ทีละวลี', k++ / F.length); let h = await ask(a, b, null, K);
+          for (const [a, b] of F) { say('words', k / F.length, { i: ++k, n: F.length, phrases: true }); let h = await ask(a, b, null, K);
             if (real(h) && !K.includes(h.lang) && !latin(h.lang)) for (const l of K) { const g = await ask(a, b, l); if (g.lang === l && real(g)) { h = g; break } }
             if (real(h)) heard.push(h);
           }
@@ -300,7 +327,7 @@ const AutoSync = (() => {
         // heard in a language the song is not in, or nothing like what is sung: try the song's own language(s) and keep what fits best
         if (!K.length && !one && main) for (let k = 0; k < heard.length; k++) {
           const h = heard[k]; if (allowed(h.lang) && (h.lang === main || h.q > -2)) continue;
-          say('ฟังซ้ำท่อนที่ไม่แน่ใจเรื่องภาษา', k / heard.length);
+          say('again', k / heard.length);
           const more = []; for (const l of new Set([main, ...langs])) if (l !== h.lang) { const g = await ask(h.a, h.b, l); if (real(g)) more.push(g) }
           await fit(more); heard[k] = [h, ...more].reduce((a, b) => b.q + (allowed(b.lang) ? 0.3 : 0) > a.q + (allowed(a.lang) ? 0.3 : 0) ? b : a);
         }
@@ -312,7 +339,7 @@ const AutoSync = (() => {
           else if (a >= 0 && (t === loud.length || busy[t] || t - last > 12)) { if (last - a >= 12) for (let p = a; p <= last; p += 200) holes.push([Math.max(0, p / 10 - 0.2), Math.min(loud.length, Math.min(last + 1, p + 200)) / 10 + 0.2]); a = -1 }
         }
         const extra = []; for (let k = 0; k < holes.length; k++) {
-          say('ฟังท่อนที่ยังไม่มีคำ', k / holes.length); const [a, b] = holes[k], h = await ask(a, b, one, K.length ? K : null), g = [h];
+          say('again', k / holes.length, { i: k + 1, n: holes.length }); const [a, b] = holes[k], h = await ask(a, b, one, K.length ? K : null), g = [h];
           if (!K.length && !one && langs.length && !allowed(h.lang)) { g.length = 0; for (const l of langs) g.push(await ask(a, b, l)) }
           extra.push(g.filter(real));
         }
@@ -322,7 +349,7 @@ const AutoSync = (() => {
       } catch (e) { if (free || me !== runId) throw e; console.log('no second opinion', e); heard = [] }
       if (free && !heard.length) throw new Error('ไม่ได้ยินเสียงร้องในเพลงนี้');
       await ready(given);
-      say('วางเนื้อลงบนเพลง', 1);
+      say('place', 0);
 
       let out, spans; const ws = [];
       heard.sort((a, b) => a.a - b.a).forEach((h, k) => h.w.forEach((w, i) => {
@@ -359,5 +386,5 @@ const AutoSync = (() => {
       return { lines: out, spans, duration: buf.duration, words: ws.map(({ t, sp, s, e, piece, at }) => ({ t, sp, s, e, piece, q: at.q })), heard: heard.map(({ a, b, lang, text, q, extra }) => ({ a, b, lang, text, q, extra })) };
     } finally { if (me === runId) stop() }
   }
-  return { run, stop, LANG, EARS, wrong: 4, doubt: -6.5, sure: -3.5 };
+  return { run, stop, have, LANG, EARS, patience: 25e3, wrong: 4, doubt: -6.5, sure: -3.5 };
 })();
