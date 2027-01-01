@@ -88,7 +88,7 @@ const AutoSync = (() => {
     let p = new Uint8Array(m + 1); for (let i = 1; i <= n; i++) { const q = new Uint8Array(m + 1); for (let j = 1; j <= m; j++) q[j] = a[i - 1] === b[j - 1] ? p[j - 1] + 1 : Math.max(p[j], q[j - 1]); p = q }
     return 2 * p[m] / (n + m);
   }
-  function windows(ref, heard, slack = 4) {
+  function windows(ref, heard, first, slack = 4) {
     const A = ref.map(w => bare(w.t)), B = heard.map(w => bare(w.t)), n = A.length, m = B.length, W = m + 1, D = new Float32Array((n + 1) * W), G = new Uint8Array((n + 1) * W), memo = new Map();
     const sc = (a, b) => { const k = a + '|' + b; let v = memo.get(k); if (v === undefined) { const s = alike(a, b); v = s >= 0.7 ? s * Math.sqrt(Math.min(a.length, 7)) : -9; memo.set(k, v) } return v };
     for (let i = 1; i <= n; i++) for (let j = 1; j <= m; j++) {
@@ -97,9 +97,11 @@ const AutoSync = (() => {
     }
     const M = []; for (let i = n, j = m; i && j;) { const g = G[i * W + j]; if (!g) i--; else if (g === 1) j--; else { i--; j--; if (heard[j].at) M.push([i, heard[j].at.s]) } }
     M.reverse(); let low = -9;
+    // when the first timing already agrees with what was heard, a word needs more neighbours backing it before it may move anything
+    const at = M.filter(([i]) => first[i]), need = at.length && at.filter(([i, t]) => Math.abs(first[i].s - t) <= slack).length < at.length / 2 ? 3 : 5;
     for (const [i, t] of M) {
       const near = M.filter(([a, u]) => a !== i && Math.abs(a - i) <= 6 && Math.abs(u - t - (a - i) * 0.4) < 5).length;
-      if (near >= 3 && !FILL.test(A[i]) && t + slack >= low) { ref[i].win = [t - slack, t + slack]; low = Math.max(low, t - slack) }
+      if (near >= need && !FILL.test(A[i]) && t + slack >= low) { ref[i].win = [t - slack, t + slack]; low = Math.max(low, t - slack) }
     }
   }
 
@@ -277,7 +279,7 @@ const AutoSync = (() => {
         const L = breakUp(ws); out = L.map(l => joinW(l).replace(/[,、，]$/, '').trim());
         spans = L.map(l => ({ s: l[0].s, e: l[l.length - 1].e, low: mean(l, w => w.at.q) < AutoSync.doubt }));
       } else {
-        const flat = given.flatMap(l => l.map((w, i) => (w.br = i === 0, w))); windows(flat, ws); const A = lay(P, flat, 0, T);
+        const flat = given.flatMap(l => l.map((w, i) => (w.br = i === 0, w))); let A = lay(P, flat, 0, T); if (ws.length) { windows(flat, ws, A); if (flat.some(w => w.win)) A = lay(P, flat, 0, T) }
         if (!A.some(Boolean)) throw new Error('เนื้อยาวเกินความยาวเพลง หรือไม่มีตัวอักษรที่อ่านได้');
         flat.forEach((w, j) => w.at = A[j]); out = lines;
         spans = given.map(l => {
