@@ -345,8 +345,8 @@ function draw(){
   // still for longer than this step ever is: say so and offer a way on
   const limit=get?6e4:m.opening||W.key==='read'||W.key==='place'?18e4:Math.max(12e4,W.longest*4),dead=quiet>limit;
   $('stuck').hidden=!dead;
-  if(dead){$('stuckT').textContent=`นิ่งมา ${mins(quiet)} นาทีแล้ว น่าจะค้าง${get?' เช็กเน็ตก่อน':s.keys[0]==='words'&&$('qual').value==='fine'?' ถ้าค้างซ้ำ เปลี่ยนตัวฟังเพลงเป็นแบบเบาเครื่อง':''}`;$('aGo').textContent='ทำต่อจากที่ค้าง'}
-  $('keep').textContent=`ทำมาแล้ว ${mins(now-W.t0)} นาที · `+(quiet>1e4&&!dead?`ขยับล่าสุด ${Math.round(quiet/1e3)} วิที่แล้ว ขั้นนี้นิ่งได้เป็นพัก ๆ`:dead?'':'เปิดแท็บนี้ค้างไว้ ไปทำอย่างอื่นได้');
+  if(dead){$('aS').textContent='';$('stuckT').textContent=`นิ่งมา ${mins(quiet)} นาทีแล้ว น่าจะค้าง${get?' เช็กเน็ตก่อน':s.keys[0]==='words'&&$('qual').value==='fine'?' ถ้าค้างซ้ำ เปลี่ยนตัวฟังเพลงเป็นแบบเบาเครื่อง':''}`;$('aGo').textContent='ทำต่อจากที่ค้าง'}
+  $('keep').textContent=`ทำมาแล้ว ${mins(now-W.t0)} นาที`+(quiet>1e4&&!dead?` · ขยับล่าสุด ${Math.round(quiet/1e3)} วิที่แล้ว ขั้นนี้นิ่งได้เป็นพัก ๆ`:dead?'':' · เปิดแท็บนี้ค้างไว้ ไปทำอย่างอื่นได้');
   document.title=dead?'น่าจะค้าง Tap Sync':`${get?'โหลด ':''}${get?pc:Math.round(overall*100)}% Tap Sync`;paintProg();
 }
 async function start(){
