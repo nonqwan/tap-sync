@@ -62,7 +62,7 @@ select{min-height:44px;max-width:100%;border:1px solid var(--line);border-radius
 /* working */
 #work{flex:1;display:flex;flex-direction:column;justify-content:space-between;gap:16px;padding:clamp(20px,2.8vw,40px) clamp(20px,3.4vw,48px);min-height:0;overflow:auto}
 #work .big{font-size:clamp(28px,3.5vw,46px);font-weight:700;line-height:1.28}
-#prog{height:64px;flex:none}
+#prog{height:72px}#track .foot{margin-top:6px}
 #aS{font-size:18px;margin-top:6px}
 #hearing>p{font-size:15px;margin-bottom:4px}
 #live{font-size:clamp(18px,1.7vw,23px);line-height:1.5}
@@ -107,6 +107,7 @@ select{min-height:44px;max-width:100%;border:1px solid var(--line);border-radius
 #top{padding:18px clamp(14px,2vw,28px) 12px;display:grid;gap:12px}
 #sum{font-size:22px;font-weight:700;line-height:1.25}
 #sumS{color:var(--mute)}
+#lost{margin-top:10px}#lost summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--mute);text-decoration:underline;text-underline-offset:3px}#lost p{color:var(--mute);margin-bottom:8px}#lostL{display:flex;flex-wrap:wrap;gap:6px;max-height:30vh;overflow:auto;padding-bottom:10px}#lostL button{text-align:left}
 #check{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;background:var(--warn);color:var(--warnink);border-radius:8px;padding:10px 10px 10px 16px}
 #check span{flex:1 1 11em}#check button{background:var(--warnink);border:0;color:var(--bg);font-weight:600}
 #cues{list-style:none;margin:0;padding:0 0 24px;overflow:auto;flex:1;border-top:1px solid var(--line)}
@@ -176,10 +177,10 @@ select{min-height:44px;max-width:100%;border:1px solid var(--line);border-radius
   </label>
   <div id="work" hidden>
     <div><h2 class="big" id="aT" aria-live="polite"></h2><p id="aS" class="tnum"></p></div>
+    <div id="track"><canvas class="wave" id="prog" role="img" aria-label="ความคืบหน้าทั้งงาน"></canvas><div class="foot tnum"><span id="from"></span><span id="to"></span></div></div>
     <div id="stuck" hidden><span id="stuckT"></span><button id="aGo"></button></div>
     <ol id="steps"></ol>
     <div id="hearing" aria-hidden="true" hidden><p>ร่างแรกที่ได้ยิน ยังแก้ต่อ</p><div id="live"></div></div>
-    <canvas class="wave" id="prog" role="img" aria-label="ความคืบหน้าทั้งเพลง"></canvas>
     <div class="foot"><span id="keep" class="tnum"></span><button id="aStop">หยุด</button></div>
   </div>
   <div id="view" hidden>
@@ -208,7 +209,8 @@ select{min-height:44px;max-width:100%;border:1px solid var(--line);border-radius
 </section>
 <section class="side" id="sheet" hidden>
   <div id="top"><div><h2 id="sum"></h2><p id="sumS"></p></div>
-  <div id="check" hidden><span id="chkT"></span><button id="chk">ฟังบรรทัดที่ควรเช็ก</button></div></div>
+  <div id="check" hidden><span id="chkT"></span><button id="chk">ฟังบรรทัดที่ควรเช็ก</button></div>
+  <details id="lost" hidden><summary id="lostT"></summary><p>ถ้าร้องจริง เปิดเพลงไปตรงนั้นแล้วกดบรรทัดเพื่อใส่</p><div id="lostL"></div></details></div>
   <ol id="cues"></ol>
 </section>
 </main>
@@ -231,7 +233,7 @@ const offset=()=>parseFloat($('off').value)||0;
 let toastT;function toast(t,undoable){$('msg').textContent=t;if(undoable){const b=document.createElement('button');b.textContent='เลิกทำ';b.onclick=back;$('msg').append(b)}$('msg').hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>$('msg').hidden=true,undoable?6000:3500)}
 const keepPast=()=>{past.push(JSON.stringify([lines,cues]));if(past.length>80)past.shift()};
 function back(){if(!past.length)return toast('ไม่มีอะไรให้เลิกทำแล้ว');[lines,cues]=JSON.parse(past.pop());openRow=-1;save();render();toast('เลิกทำแล้ว')}
-const clean=t=>t.split('\n').map(s=>s.trim()).filter(s=>s&&!/^\[.*\]$/.test(s));
+const clean=t=>t.split('\n').map(s=>s.trim()).filter(s=>s&&!/^\[.*\]$/.test(s)).map((s,i)=>i?s:s.replace(/^\d+[.)]\s+(?=\S)/,''));
 
 // which of the three moments is showing
 function show(s){
@@ -241,6 +243,7 @@ function show(s){
   if($('dlg').open)$('dlg').close();
   $('side').append($('help'));$('aNo').hidden=true;
   $('again').hidden=true;
+  if(s==='start')lost=[];
   $('song').textContent=s==='start'?'':(audioFile?audioFile.name:syncedWith);
   $('hS').textContent=s==='work'?'วางตอนนี้ก็ทัน ส่วนที่ฟังไปแล้วไม่ต้องฟังใหม่':'ไม่มีก็ได้ แต่ถ้ามี คำและเวลาจะตรงกว่ามาก';
   if(s!=='work')document.title='Tap Sync ซับเพลงอัตโนมัติ';
@@ -268,7 +271,12 @@ function paint(){
   const D=vid.duration||0,t=(drag?+$('seek').value:vid.currentTime)/(D||1),o=offset(),low=cues.filter(c=>c&&c.low);
   bars($('wave'),p=>low.some(c=>p*D>=c.s+o&&p*D<=(c.e??c.s+2)+o)?YELLOW:p<=t&&D?WHITE:FAINT);
 }
-function paintProg(){bars($('prog'),p=>p<overall?WHITE:FAINT)}
+function paintProg(){
+  const cv=$('prog'),w=cv.clientWidth,h=cv.clientHeight;if(!w||!h)return;const key=w+'x'+h+(peaks?peaks.length:0)+devicePixelRatio;
+  if(paintProg.key!==key){for(const k of['a','b']){const o=document.createElement('div');o.style.cssText=`position:absolute;visibility:hidden;width:${w}px;height:${h}px`;const c=document.createElement('canvas');c.style.cssText='width:100%;height:100%;display:block';o.append(c);document.body.append(o);bars(c,()=>k==='a'?WHITE:FAINT);o.remove();paintProg[k]=c}paintProg.key=key}
+  const r=devicePixelRatio||1;cv.width=w*r;cv.height=h*r;const c=cv.getContext('2d'),x=Math.round(cv.width*overall);
+  if(x>0)c.drawImage(paintProg.a,0,0,x,cv.height,0,0,x,cv.height);if(x<cv.width)c.drawImage(paintProg.b,x,0,cv.width-x,cv.height,x,0,cv.width-x,cv.height);
+}
 vid.addEventListener('loadedmetadata',()=>{$('stage').classList.toggle('vid',vid.videoWidth>0);$('seek').max=vid.duration||0;$('dur').textContent=fmt(vid.duration||0);if(document.body.dataset.s==='done')render()});
 
 async function take(files){
@@ -294,61 +302,87 @@ const picked=el=>[...document.querySelectorAll('#langs input:checked')].map(x=>e
 // ---- the automatic part ----
 function stopRun(){if(busy){runNo++;busy=false;AutoSync.stop()}}
 const MB=b=>b>=1e9?(b/1e9).toFixed(1)+' GB':Math.round(b/1e6)+' MB',mins=t=>{t=Math.max(0,Math.round(t/1e3));return Math.floor(t/60)+':'+String(t%60).padStart(2,'0')};
-// every step is on the list from the start; `keys` are the names the engine reports
-const PLAN=[
-  {keys:['read','get-split','get-engine'],t:'โหลดตัวแยกเสียงร้อง',size:39.4e6,get:1},
-  {keys:['split'],t:'แยกเสียงร้องออกจากดนตรี',part:[0,.22]},
-  {keys:['get-ear'],t:'โหลดตัวแกะเนื้อ',get:1},
-  {keys:['words','again'],t:'ฟังแล้วแกะเนื้อ',part:[.22,.7]},
-  {keys:['get-thai','get-world'],t:'โหลดตัวจับเวลา',size:449.7e6,get:1},
-  {keys:['time','place'],t:'จับเวลาแล้ววางซับ',part:[.7,.97]}];
+// One number for the whole job, from the first byte to the finished subtitles. It is time: how much of the wait is behind you.
+// Every moment the page works out how long is left and moves the line just fast enough to arrive then, so it never goes back or starts over.
+const PACE={split:.45,words:1.3,again:.15,time:.32,time4:1.3},BASE=39.4e6,SIZES={thai:218.4e6,world:231.3e6};
+const PLAN=[['get','โหลดตัวฟังเพลง เก็บไว้ในเครื่อง'],['split','แยกเสียงร้องออกจากดนตรี'],['words','ฟังแล้วแกะเนื้อ'],['time','จับเวลาทุกบรรทัด'],['place','วางซับลงเพลง']];
 let W=null,beat=null;
+const learned=()=>{try{return JSON.parse(localStorage.getItem('tapsync-pace'))||{}}catch(e){return{}}},phase=k=>({read:'read',split:'split',words:'words',again:'again',time:'time',place:'place'})[k];
 function begin(){
-  clearInterval(beat);const big=$('qual').value==='fine';
-  W={at:-1,t0:Date.now(),last:Date.now(),longest:0,done:new Set(),p:0,more:{},key:'read',speed:[],work:0,mark:Date.now(),from:null};overall=0;
-  PLAN[2].size=AutoSync.EARS[$('qual').value].mb*1e6;PLAN.forEach(s=>s.kept=false);
-  try{PLAN[2].kept=!!localStorage.getItem('tapsync-ear-'+$('qual').value)}catch(e){}
-  const me=W;AutoSync.have().then(h=>{if(W!==me)return;PLAN[0].kept=h.split;PLAN[4].kept=h.thai&&h.world;draw()}).catch(()=>{});
-  $('stuck').hidden=true;$('hearing').hidden=true;$('live').innerHTML='';$('aStop').hidden=false;$('steps').hidden=$('prog').hidden=false;
-  beat=setInterval(draw,1000);draw();
+  clearInterval(beat);const now=Date.now(),q=$('qual').value;overall=0;
+  W={t0:now,at:now,last:now,longest:0,key:'read',p:0,more:{},ph:'read',since:now,passes:0,done:new Set(),spent:{},pace:{...PACE,...learned()},plan:null,have:null,speed:[],got:{},eta:0,q};
+  try{W.earKept=!!localStorage.getItem('tapsync-ear-'+q)}catch(e){}
+  const me=W;AutoSync.have().then(h=>{if(W===me)W.have=h}).catch(()=>{});
+  $('stuck').hidden=true;$('hearing').hidden=true;$('live').innerHTML='';$('aStop').hidden=false;$('steps').hidden=$('track').hidden=false;$('steps').dataset.k='';
+  $('from').textContent=`เริ่ม ${clock(now)}`;beat=setInterval(draw,100);draw();
+}
+const clock=t=>new Date(t).toLocaleTimeString('th-TH',{hour:'2-digit',minute:'2-digit'});
+function files(){ // what has to come down the line in this run: [name, bytes, bytes here]
+  const P=W.plan,h=W.have||{},o=[];if(!P||P.split)o.push(['base',BASE,h.split&&!W.got.base?BASE:W.got.base||0]);
+  if(P){if(P.ear){const b=AutoSync.EARS[W.q].mb*1e6;o.push(['ear',b,W.earKept&&!W.got.ear?b:W.got.ear||0])}for(const k of P.need)o.push([k,SIZES[k],h[k]&&!W.got[k]?SIZES[k]:W.got[k]||0])}return o;
 }
 function tick(key,p,more){
-  const now=Date.now(),at=PLAN.findIndex(s=>s.keys.includes(key)),s=PLAN[at];if(at<0)return;
-  W.longest=Math.max(W.longest,key===W.key&&!W.more.opening?now-W.last:0);
-  if(!PLAN[W.at]?.get&&W.at>=0)W.work+=now-W.mark;W.mark=now;
-  if(at!==W.at){for(let i=0;i<at;i++)W.done.add(i);W.at=at;W.speed=[];W.longest=0;if(PLAN[at].keys[0]==='words')try{localStorage.setItem('tapsync-ear-'+$('qual').value,1)}catch(e){}}
-  if(key!==W.key)W.speed=[];
-  W.key=key;W.p=Math.min(1,p||0);W.more=more||{};W.last=now;
-  if(s.part){let q=W.p;if(key==='again')q=.85+.15*q;else if(key==='place')q=1;else if(key==='time'||key==='words')q*=.85;overall=Math.max(overall,s.part[0]+(s.part[1]-s.part[0])*q);if(!W.from&&at>1)W.from={o:overall,w:W.work}}
-  if(W.more.of){W.speed.push([now,W.more.got]);while(W.speed.length>2&&now-W.speed[0][0]>8e3)W.speed.shift()}
-  draw();
-}
-const SAY={read:'กำลังอ่านไฟล์เพลง',split:'กำลังแยกเสียงร้อง',words:'กำลังฟังแล้วแกะเนื้อ',again:'กำลังฟังซ้ำท่อนที่ไม่ชัด',time:'กำลังจับเวลา',place:'กำลังวางซับลงเพลง'};
-function draw(){
-  if(!W||!busy)return;const now=Date.now(),s=PLAN[Math.max(0,W.at)],m=W.more,quiet=now-W.last,pc=Math.round(W.p*100),get=/^get/.test(W.key);
-  $('aT').textContent=(get?'กำลัง'+s.t:m.opening?'กำลังเปิด'+(s.keys[0]==='split'?'ตัวแยกเสียงร้อง':s.keys[0]==='words'?'ตัวแกะเนื้อ':'ตัวจับเวลา'):SAY[W.key])+(W.key==='read'||W.key==='place'||m.opening?'':` ${pc}%`);
-  let d='';
-  if(get&&m.again)d='เน็ตสะดุด กำลังต่อใหม่ให้เอง';
-  else if(get){
-    const a=W.speed[0],b=W.speed[W.speed.length-1],v=a&&b[0]>a[0]?(b[1]-a[1])/(b[0]-a[0])*1e3:0;
-    d=`${MB(m.got||0)} จาก ${MB(m.of||s.size)}`+(v>1e4&&quiet<6e3?` · ${(v/1e6).toFixed(1)} MB/วิ · ${(left=>left<60?left<2?'ใกล้ครบแล้ว':`เหลือราว ${Math.ceil(left)} วิ`:`เหลือราว ${Math.ceil(left/60)} นาที`)((m.of-m.got)/v)}`:'');
-  }else if(m.opening)d='โหลดครบแล้ว กำลังเตรียมใช้งาน อาจนิ่งได้ราวหนึ่งนาที';
-  else if(W.key==='read')d='ไฟล์ใหญ่ใช้เวลาสักครู่';
-  else{
-    const w=W.work+(now-W.mark),f=W.from,left=f&&overall-f.o>.05?(w-f.w)/(overall-f.o)*(1-overall):overall>.03&&!f?w*(1/overall-1):0;
-    d=[m.n?`ช่วงที่ ${m.i} จาก ${m.n}`:'',overall>.92?'ใกล้เสร็จแล้ว':left?`ทั้งหมดเหลือราว ${Math.ceil(left*1.3/6e4)} นาที ไม่รวมเวลาโหลด`:''].filter(Boolean).join(' · ')||'กำลังประเมินเวลา';
+  const now=Date.now(),m=more||{};if(!W)return;
+  if(key==='plan'){W.plan=m;W.last=now;return}
+  if(key==='ahead'||/^get-/.test(key)){
+    const n=key==='ahead'?m.name:key==='get-split'||key==='get-engine'?'base':key.slice(4),g=key==='get-engine'?27.6e6+m.got:m.got,before=W.got[n]||0;
+    if(!m.again&&g>before){W.got[n]=g;const all=Object.values(W.got).reduce((a,b)=>a+b,0);W.speed.push([now,all]);while(W.speed.length>2&&now-W.speed[0][0]>1e4)W.speed.shift();W.byte=now}
+    W.again=!!m.again;if(key==='ahead'){W.last=now;return}
   }
-  $('aS').textContent=d;
-  const H=PLAN.map((x,i)=>{const on=i===W.at||W.at<0&&!i,ok=!on&&W.done.has(i),note=x.get?(on&&get?'':x.kept?'มีในเครื่องแล้ว':MB(x.size)):'';
-    return `<li class="${on?'on':ok?'ok':''}"><i></i><span>${W.key==='read'&&on?'อ่านไฟล์เพลง':x.t}</span><span class="tnum">${note}</span>${on?`<b class="${m.opening||W.key==='read'||W.key==='place'?'open':''}"><u style="width:${pc}%"></u></b>`:''}</li>`}).join('');
-  const key=H.replace(/width:\d+%/,'');if($('steps').dataset.k!==key){$('steps').innerHTML=H;$('steps').dataset.k=key}else{const u=$('steps').querySelector('u');if(u)u.style.width=pc+'%'}
-  // still for longer than this step ever is: say so and offer a way on
-  const limit=get?6e4:m.opening||W.key==='read'||W.key==='place'?18e4:Math.max(12e4,W.longest*4),dead=quiet>limit;
-  $('stuck').hidden=!dead;
-  if(dead){$('aS').textContent='';$('stuckT').textContent=`นิ่งมา ${mins(quiet)} นาทีแล้ว น่าจะค้าง${get?' เช็กเน็ตก่อน':s.keys[0]==='words'&&$('qual').value==='fine'?' ถ้าค้างซ้ำ เปลี่ยนตัวฟังเพลงเป็นแบบเบาเครื่อง':''}`;$('aGo').textContent='ทำต่อจากที่ค้าง'}
-  $('keep').textContent=`ทำมาแล้ว ${mins(now-W.t0)} นาที`+(quiet>1e4&&!dead?` · ขยับล่าสุด ${Math.round(quiet/1e3)} วิที่แล้ว ขั้นนี้นิ่งได้เป็นพัก ๆ`:dead?'':' · เปิดแท็บนี้ค้างไว้ ไปทำอย่างอื่นได้');
-  document.title=dead?'น่าจะค้าง Tap Sync':`${get?'โหลด ':''}${get?pc:Math.round(overall*100)}% Tap Sync`;paintProg();
+  let ph=phase(key)||'get';if(ph==='words'&&W.passes)ph='again';
+  if(ph==='words'&&!m.opening&&W.plan)W.got.ear=AutoSync.EARS[W.q].mb*1e6;
+  if(ph!==W.ph||(ph==='time'&&(p||0)<W.p&&!m.opening)){const d=now-W.since;if(W.ph!=='get'&&W.ph!=='read'){W.spent[W.ph]=(W.spent[W.ph]||0)+d;W.done.add(W.ph)}if(W.ph==='time'&&W.p>.9)W.passes++;W.ph=ph;W.since=W.moved=now;W.p=0;W.longest=0;if(ph==='words')try{localStorage.setItem('tapsync-ear-'+W.q,1)}catch(e){}}
+  else if(W.more.opening&&!m.opening)W.since=W.moved=now;
+  else if(!m.opening&&(p||0)>0)W.longest=Math.max(W.longest,now-W.moved||0);
+  if((p||0)!==W.p||m.opening)W.moved=now;
+  W.key=key;W.p=Math.min(1,p||0);W.more=m;W.last=now;
 }
+function rate(){const a=W.speed[0],b=W.speed[W.speed.length-1];return a&&b[0]-a[0]>800?W.rate=(b[1]-a[1])/(b[0]-a[0])*1e3:W.rate||W.pace.net||6e6}
+// milliseconds still to go
+function left(now){
+  const P=W.plan||{seconds:210,split:true,ear:!/[\u0e00-\u0e7f]/.test(lyr.value)||!lyr.value.trim(),thai:/[\u0e00-\u0e7f]/.test(lyr.value),need:[]},D=P.seconds*1e3,v=rate(),F=files(),miss=k=>F.filter(f=>k.includes(f[0])).reduce((a,f)=>a+Math.max(0,f[1]-f[2]),0)/v*1e3;
+  const step=(k,pace)=>{ // one piece of work: the usual pace at first, its own pace as soon as it shows one
+    const T=D*pace;if(W.ph!==k)return W.done.has(k)?0:T;if(W.more.opening)return T;
+    const q=W.p,el=now-W.since,e0=(W.moved||now)-W.since,w=Math.min(1,q*4),all=q>.02?T*(1-w)+e0/q*w:T,one=Math.max(1500,Math.min(all,W.longest||all*.1)),quiet=now-(W.moved||W.since);
+    return Math.max(0,all*(1-q)-one)+Math.max(one*.25,one-quiet);
+  };
+  let t=miss(['base']),rest=t+miss(P.need);
+  if(P.split)t+=step('split',W.pace.split)+(W.done.has('split')?0:3e3);
+  if(P.ear){t=Math.max(t,0)+miss(['ear'])+step('words',W.pace['words-'+W.q]||W.pace.words)+(W.done.has('words')?0:6e3);rest+=miss(['ear'])}
+  t=Math.max(t,rest);
+  const passes=P.thai?1:Math.max(1,P.need.length),pace=P.thai?W.pace.time4:W.pace.time,over=W.ph==='place'||W.ph==='again';
+  if(!over){const now_=W.ph==='time',todo=Math.max(now_?1:0,passes-W.passes);t+=now_?(()=>{W.done.delete('time');return step('time',pace)})()+(todo-1)*D*pace:todo*D*pace;if(!W.passes)t+=3e3}
+  if(P.ear&&W.ph!=='place')t+=step('again',Math.max(W.pace.again,P.unknown?.45:0));
+  return t+800;
+}
+function draw(){
+  if(!W||!busy)return;const now=Date.now(),dt=now-W.at;W.at=now;const quiet=now-W.last,get=W.ph==='get',m=W.more,F=files(),need=F.reduce((a,f)=>a+f[1],0),here=F.reduce((a,f)=>a+Math.min(f[1],f[2]),0),loading=here<need-1e5;
+  const dry=get&&now-(W.byte||W.t0)>6e3,hold=dry||quiet>Math.max(3e4,W.longest*2.5),L=left(now);
+  if(!hold)overall=Math.min(.99,overall+(1-overall)*Math.min(dt/(L+dt),dt*6e-5));
+  // the time shown follows slowly, so one slow moment does not make it jump
+  W.show=W.show==null?L:Math.max(0,W.show-dt)+(L-Math.max(0,W.show-dt))*Math.min(1,dt/6e3);const mm=Math.ceil(W.show/6e4);if(!W.eta||mm<W.eta||W.show>W.eta*6e4+2e4)W.eta=Math.max(1,mm);
+  const limit=get?6e4:m.opening||W.key==='read'||W.key==='place'?18e4:Math.max(12e4,W.longest*4),dead=quiet>limit;
+  paintProg();const sec=Math.floor(now/500);if(W.sec===sec&&!dead)return;W.sec=sec;
+  const pc=Math.floor(overall*100);$('aT').textContent=`กำลังทำซับ ${pc}%`;
+  $('aS').textContent=dead?'':W.again&&loading?'เน็ตสะดุด กำลังต่อใหม่ให้เอง':!W.plan||now-W.t0<2500?'กำลังเตรียมเพลง':W.show<5e4?'อีกไม่ถึงนาที':`เหลือราว ${W.eta} นาที`;
+  $('to').textContent=dead?'':!W.plan||now-W.t0<2500?'ได้ซับ':`ได้ซับราว ${clock(now+W.show)}`;
+  const on=get||W.ph==='read'?'get':W.ph==='again'?'words':W.ph,v=rate(),rows=PLAN.filter(([k])=>k==='words'?!W.plan||W.plan.ear:k==='split'?!W.plan||W.plan.split:true);
+  const H=rows.map(([k,t])=>{
+    const g=k==='get',act=g?loading&&(W.byte||on==='get'):k===on,ok=!act&&(g?!loading:W.done.has(k));let n='';
+    if(g)n=loading?`${MB(here)} จาก ${MB(need)}${act&&!dry&&W.speed.length>2?` · ${(v/1e6).toFixed(1)} MB/วิ`:''}`:'ครบแล้ว';
+    else if(act)n=m.opening?'กำลังเปิด':m.n?`ช่วงที่ ${m.i} จาก ${m.n}`:'กำลังทำ';
+    return `<li class="${act?'on':ok?'ok':''}"><i></i><span>${t}</span><span class="tnum">${n}</span></li>`}).join('');
+  if($('steps').dataset.k!==H){$('steps').innerHTML=H;$('steps').dataset.k=H}
+  $('stuck').hidden=!dead;
+  if(dead){$('stuckT').textContent=`นิ่งมา ${mins(quiet)} นาทีแล้ว น่าจะค้าง${get?' เช็กเน็ตก่อน':W.ph==='words'&&W.q==='fine'?' ถ้าค้างซ้ำ เปลี่ยนตัวฟังเพลงเป็นแบบเบาเครื่อง':''}`;$('aGo').textContent='ทำต่อจากที่ค้าง'}
+  $('keep').textContent=`ทำมาแล้ว ${mins(now-W.t0)} นาที`+(dead?'':' · เปิดแท็บนี้ค้างไว้ ไปทำอย่างอื่นได้');
+  document.title=dead?'น่าจะค้าง Tap Sync':`${pc}% Tap Sync`;
+}
+// what this computer managed, for a better guess next time
+function learn(){
+  try{const D=W.plan.seconds*1e3,o=learned(),s=W.spent;if(W.plan.split&&s.split)o.split=s.split/D;if(s.time&&W.passes){const k=W.plan.thai?'time4':'time';o[k]=s.time/D/W.passes}if(W.plan.ear&&s.words)o['words-'+W.q]=s.words/D;if(W.plan.ear)o.again=(s.again||0)/D;if(W.rate)o.net=W.rate;localStorage.setItem('tapsync-pace',JSON.stringify(o))}catch(e){}
+}
+const arrive=()=>new Promise(ok=>{const a=overall,t=performance.now(),go=()=>{const k=Math.min(1,(performance.now()-t)/900);overall=a+(1-a)*k;paintProg();$('aT').textContent=`กำลังทำซับ ${Math.floor(overall*100)}%`;k<1?setTimeout(go,30):ok()};go()});
 async function start(){
   if(phone){
     const L=clean(lyr.value);
@@ -365,7 +399,7 @@ async function start(){
       if(!L.lastChild||L.lastChild.dataset.full){L.append(document.createElement('p'));while(L.children.length>2)L.firstChild.remove()}
       const q=L.lastChild;if(more.typing!=null)q.textContent=more.typing;if(more.heard!=null){if(more.heard)q.textContent=more.heard;if(q.textContent)q.dataset.full=1}
     });
-    if(me!==runNo)return;busy=false;clearInterval(beat);
+    if(me!==runNo)return;clearInterval(beat);tick('end',0);learn();await arrive();if(me!==runNo)return;busy=false;lost=r.lost||[];deaf=!!r.deaf;
     // each line stays a moment after the last word, but never over the next one
     const sp=r.spans,nx=i=>{for(let k=i+1;k<sp.length;k++)if(sp[k])return sp[k].s;return r.duration};
     lines=r.lines;auto=!given.length;cues=sp.map((x,i)=>x?{s:+Math.max(0,x.s-.05).toFixed(2),e:+Math.max(x.s+.2,Math.min(x.e+.6,nx(i)-.06)).toFixed(2),...(x.low?{low:1}:{})}:null);
@@ -375,8 +409,8 @@ async function start(){
     fail('ทำซับเพลงนี้ไม่สำเร็จ',/decode/i.test(e.message+e.name)?'เปิดไฟล์เสียงนี้ไม่ได้ ลองไฟล์ mp3 หรือ wav':/fetch|network|โหลด|download/i.test(e.message)?'โหลดไฟล์ไม่ครบ เช็กอินเทอร์เน็ตแล้วกดลองใหม่ ส่วนที่โหลดแล้วไม่ต้องโหลดซ้ำ':e.message,'ลองใหม่');
   }
 }
-let used='';
-function fail(t,d,go){clearInterval(beat);$('aT').textContent=t;$('aS').textContent='';$('aStop').hidden=true;$('steps').hidden=$('prog').hidden=$('hearing').hidden=true;$('keep').textContent='';$('stuck').hidden=false;$('stuckT').textContent=d;$('aGo').textContent=go;document.title='Tap Sync'}
+let used='',lost=[],deaf=false;
+function fail(t,d,go){clearInterval(beat);$('aT').textContent=t;$('aS').textContent='';$('aStop').hidden=true;$('steps').hidden=$('track').hidden=$('hearing').hidden=true;$('keep').textContent='';$('stuck').hidden=false;$('stuckT').textContent=d;$('aGo').textContent=go;document.title='Tap Sync'}
 $('aGo').addEventListener('click',start);
 $('aStop').addEventListener('click',()=>{stopRun();fail('หยุดไว้ก่อน','กดทำต่อได้ ส่วนที่ฟังแล้วยังอยู่','ทำต่อ')});
 // lyrics or language given while it works, or afterwards
@@ -406,14 +440,16 @@ function render(){
   if(document.body.dataset.s!=='done')return;
   const miss=cues.filter(c=>!c).length,low=cues.filter(c=>!c||c.low).length,n=lines.length;
   $('sum').textContent=tapping?`แตะแล้ว ${n-miss} จาก ${n} บรรทัด`:`ได้ซับ ${n} บรรทัด`;
-  $('sumS').textContent=low>n/2&&!tapping&&!miss?'ระบบฟังเพลงนี้ไม่ค่อยชัด '+(auto?'ใส่เนื้อจริงจะช่วยได้มาก':'เช็กว่าเนื้อตรงกับเพลงนี้'):auto?'แกะจากเสียงร้อง อาจมีคำผิด แก้ในบรรทัดได้เลย เวลาไม่เลื่อน':'แก้คำในบรรทัดได้เลย กดเวลาเพื่อฟังท่อนนั้น';
+  $('sumS').textContent=deaf&&!tapping?'ตัวแกะเนื้อเปิดไม่ได้บนเครื่องนี้ รอบนี้จึงจับเวลาจากเสียงอ่านอย่างเดียว ควรฟังเช็กทุกบรรทัด':low>n/2&&!tapping&&!miss?'ระบบฟังเพลงนี้ไม่ค่อยชัด '+(auto?'ใส่เนื้อจริงจะช่วยได้มาก':'เช็กว่าเนื้อตรงกับเพลงนี้'):auto?'แกะจากเสียงร้อง อาจมีคำผิด แก้ในบรรทัดได้เลย เวลาไม่เลื่อน':'แก้คำในบรรทัดได้เลย กดเวลาเพื่อฟังท่อนนั้น';
   $('check').hidden=!low||tapping;$('chkT').textContent=`${low} บรรทัดที่ควรฟังเช็ก`;$('chk').disabled=!audioFile;
+  $('lost').hidden=!lost.length||tapping;if(lost.length){$('lostT').textContent=`${lost.length} บรรทัดในเนื้อ ระบบไม่ได้ยินในเพลง เลยไม่ใส่ให้`;$('lostL').innerHTML=lost.map((t,i)=>`<button data-i="${i}">${esc(t)}</button>`).join('')}
   const sc=$('cues').scrollTop;drawing=true;
   $('cues').innerHTML=lines.map((t,i)=>{const c=cues[i];return `<li data-i="${i}" class="${!c||c.low?'low':''}${i===curRow?' cur':''}"><button class="at" data-a="hear" title="ฟังท่อนนี้">${c?fmt(c.s+offset()):'ใส่เวลา'}</button><input class="tx" value="${esc(t)}" aria-label="บรรทัด ${i+1}"><button class="more" data-a="more" aria-expanded="${i===openRow}" aria-label="เครื่องมือบรรทัด ${i+1}"><svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor"><circle cx="3" cy="9" r="1.7"/><circle cx="9" cy="9" r="1.7"/><circle cx="15" cy="9" r="1.7"/></svg></button>${i===openRow?tools(c):''}</li>`}).join('');
   drawing=false;$('cues').scrollTop=sc;
   const has=!!audioFile;$('audio').hidden=!has;$('noaudio').hidden=has;$('noS').textContent=`เพื่อฟังและเช็กซับ${syncedWith?' ('+syncedWith+')':''}`;
   $('cues').className=tapping?'tap':'';$('stage').hidden=tapping;$('tapbox').hidden=!tapping;padState();line();paint();
 }
+$('lostL').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const t=lost[+b.dataset.i],at=Math.max(0,vid.currentTime-offset());change(()=>{let k=cues.findIndex(c=>c&&c.s>at);if(k<0)k=lines.length;lines.splice(k,0,t);cues.splice(k,0,{s:+at.toFixed(2),e:+(at+2).toFixed(2)});lost.splice(+b.dataset.i,1)},'ใส่ตรงที่เล่นอยู่แล้ว')});
 const tools=c=>`<div class="tools">${c&&c.low?'<button class="pri" data-a="ok">ถูกแล้ว ไปบรรทัดถัดไป</button>':''}${c?`<label>เริ่ม <input data-f="s" value="${fmt(c.s)}"></label><label>จบ <input data-f="e" value="${c.e!=null?fmt(c.e):''}" placeholder="อัตโนมัติ"></label><button data-a="-">เร็วขึ้น 0.1</button><button data-a="+">ช้าลง 0.1</button>`:''}<button data-a="now">เริ่มตรงที่เล่นอยู่</button><button data-a="add">เพิ่มบรรทัดถัดไป</button><button data-a="del">ลบบรรทัด</button></div>`;
 const rowOf=e=>{const l=e.target.closest('li');return l?+l.dataset.i:-1};
 function hear(i){const c=cues[i];if(!c||!audioFile)return;vid.currentTime=Math.max(0,c.s+offset()-.6);vid.play().catch(()=>{})}

@@ -5,7 +5,8 @@ const AutoSync = (() => {
   const cache = {
     open: () => new Promise((ok, no) => { const r = indexedDB.open('tapsync-models', 1); r.onupgradeneeded = () => r.result.createObjectStore('m'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) }),
     async get(k) { try { const db = await this.open(); return await new Promise((ok, no) => { const r = db.transaction('m').objectStore('m').get(k); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) }) } catch (e) { return null } },
-    async put(k, v) { try { const db = await this.open(); await new Promise((ok, no) => { const t = db.transaction('m', 'readwrite'); t.objectStore('m').put(v, k); t.oncomplete = ok; t.onerror = t.onabort = () => no(t.error) }) } catch (e) { } }
+    async size(k) { const b = await this.get(k); return b ? b.byteLength : 0 },
+    async put(k, v) { try { const db = await this.open(); await new Promise((ok, no) => { const t = db.transaction('m', 'readwrite'); t.objectStore('m').put(v, k); t.oncomplete = ok; t.onerror = t.onabort = () => no(t.error) }); return true } catch (e) { return false } }
   };
   const SIZE = { split: 27580606, thai: 218365523, world: 231333866, engine: 11815498 };
   // one file, counted byte by byte. Twenty-five seconds without a byte means the line is dead: drop it and ask again.
@@ -20,15 +21,26 @@ const AutoSync = (() => {
       } catch (e) { got(0, true); if (go >= 4) throw new Error('โหลดตัวฟังเพลงไม่ครบ'); await new Promise(r => setTimeout(r, 1000 * (go + 1))) } finally { clearTimeout(t) }
     }
   }
+  // fetch a model's parts before they are needed, while the computer is busy with something else
+  const ahead = {};
+  function early(name, tell) {
+    if (ahead[name]) return;
+    const A = ahead[name] = { got: 0, again: false, kept: new Map() }; let had = 0;
+    A.end = (async () => { for (let i = 0; i < PARTS[name]; i++) { const path = part(name, i); let n = await cache.size(path); if (!n) { const b = await pull(path, (k, again) => { A.got = had + k; A.again = !!again; tell(name, A.got, SIZE[name], again) }); n = b.byteLength; if (!await cache.put(path, b)) A.kept.set(path, b) } had += n; A.got = had; tell(name, had, SIZE[name]) } })();
+    A.end.catch(() => { delete ahead[name] });
+  }
+  const part = (name, i) => `m/${name}-${String(i).padStart(2, '0')}.bin`;
   // tell(bytes so far, bytes in all, trying again?)
   async function model(name, tell) {
-    const n = PARTS[name], bufs = []; let had = 0; tell(0, SIZE[name]);
+    const n = PARTS[name], bufs = []; let had = 0; const A = ahead[name]; tell(A ? A.got : 0, SIZE[name]);
+    if (A) { const t = setInterval(() => { if (A.got !== had) tell(had = A.got, SIZE[name], A.again) }, 300); try { await A.end } catch (e) { } finally { clearInterval(t); had = 0 } }
     for (let i = 0; i < n; i++) {
-      const path = `m/${name}-${String(i).padStart(2, '0')}.bin`;
-      let b = await cache.get(path);
+      const path = part(name, i);
+      let b = (A && A.kept.get(path)) || await cache.get(path);
       if (!b) { b = await pull(path, (k, again) => tell(had + k, SIZE[name], again)); await cache.put(path, b) }
       bufs.push(b); had += b.byteLength; tell(had, SIZE[name]);
     }
+    delete ahead[name];
     // the parts are one gzip file cut into pieces
     return new Uint8Array(await new Response(new Blob(bufs).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
   }
@@ -215,6 +227,65 @@ const AutoSync = (() => {
     const out = []; for (let j = n; j > 0; j = from[j]) out.unshift(ws.slice(from[j], j)); return out;
   }
 
+  // ---- which lyric line is sung when ----
+  // The song leads. At every moment either some line is being sung or nothing in the lyrics is. Lines normally follow each other, but any may be
+  // passed over (titles, [Hook], a verse left out of the recording) and the song may go back to one (a hook written once, sung four times).
+  // L: per lyric line its letters [[model, column, word], ...]. Returns [{l, at: [per word {s, e, q, n}]}] in the order sung.
+  function sung(P, L, T, { rest = 1, gain = 4.5, blank = 0.05, floor = -6, skip = 0, per = 5, back = 80, hint = 0, heard = [], words = [] } = {}) {
+    const N = L.length, first = new Int32Array(N), last = new Int32Array(N), tk = []; // [model, column, line, letter index, may follow the letter before without a pause]
+    L.forEach((l, n) => { first[n] = tk.length; l.forEach(([m, c], i) => { tk.push([m, 0, n, -1, 0]); tk.push([m, c, n, i, i && !(l[i - 1][0] === m && l[i - 1][1] === c) ? 1 : 0]) }); tk.push([l.length ? l[l.length - 1][0] : 0, 0, n, -1, 0]); last[n] = tk.length - 1 });
+    const W = tk.length, M = Uint8Array.from(tk, x => x[0]), K = Int32Array.from(tk, x => x[1]), ln = Int32Array.from(tk, x => x[2]), hop = Uint8Array.from(tk, x => x[4]), on = Uint8Array.from(tk, x => x[3] >= 0 ? 1 : 0);
+    const pp = P.map(x => x && x.p), CC = P.map(x => x ? x.C : 0), BIG = -1e9;
+    let v = new Float64Array(W).fill(BIG), u = new Float64Array(W), F = new Float64Array(N + 1).fill(BIG), E = new Float64Array(N + 1); F[0] = 0;
+    const bp = new Uint8Array(T * W), ent = new Int16Array(T * N), fb = new Uint8Array(T * (N + 1)), S = new Float64Array(N);
+    // a word the writer heard here pulls the same word of the lyrics towards this moment
+    const pull_ = new Float64Array(W), events = new Map(), put = (t, s, x) => { if (t < T) { t = Math.max(0, t); events.has(t) || events.set(t, []); events.get(t).push([s, x]) } };
+    if (hint && heard.length) {
+      const heads = new Map(); L.forEach((l, n) => l.forEach(([, , w], i) => { if (!i || l[i - 1][2] !== w) { const b = bare(words[n][w].t); heads.has(b) || heads.set(b, []); heads.get(b).push(first[n] + 2 * i + 1) } }));
+      const memo = new Map(); for (const h of heard) { const b = bare(h.t); let g = memo.get(b); if (!g) { g = []; for (const [w, z] of heads) { const a = alike(w, b); if (a >= 0.7) g.push([z, a * Math.sqrt(Math.min(w.length, 7)) * (FILL.test(w) ? 0.4 : 1)]) } memo.set(b, g) } for (const [z, a] of g) for (const s of z) { put(Math.round((h.s - 0.4) * 50), s, a * hint); put(Math.round((h.s + 0.4) * 50), s, -a * hint) } }
+    }
+    for (let t = 0; t < T; t++) {
+      if (events.has(t)) for (const [s, x] of events.get(t)) pull_[s] += x;
+      let G = 0; for (let n = 1; n <= N; n++) if (F[n] > F[G]) G = n;
+      let c = BIG, ca = 0;
+      for (let n = 0; n < N; n++) { // line n may start after line n-1, after an earlier one, or after any
+        const q = F[n] + per * n; if (q > c) { c = q; ca = n }
+        let b = F[n], e = n; if (c - per * n - skip > b) { b = c - per * n - skip; e = ca } if (F[G] - back > b) { b = F[G] - back; e = G }
+        S[n] = b; ent[t * N + n] = e;
+      }
+      let nb = 0; for (let m = 0; m < P.length; m++) if (pp[m]) nb = Math.max(nb, 1 - Math.exp(pp[m][t * CC[m]]));
+      for (let n = 1; n <= N; n++) { const z = last[n - 1], a = v[z], b = z > first[n - 1] ? v[z - 1] : BIG, q = Math.max(a, b); if (q > F[n]) { E[n] = q; fb[t * (N + 1) + n] = a >= b ? 1 : 2 } else E[n] = F[n] } E[0] = F[0];
+      const row = t * W;
+      for (let s = 0; s < W; s++) {
+        const n = ln[s], f = first[n], r = on[s] ? gain + (pull_[s] > 1e-6 ? pull_[s] : 0) : 0; let b = v[s], k = 0;
+        if (s > f && v[s - 1] + r > b) { b = v[s - 1] + r; k = 1 }
+        if (hop[s] && v[s - 2] + r > b) { b = v[s - 2] + r; k = 2 }
+        if (s <= f + 1 && L[n].length && S[n] + r > b) { b = S[n] + r; k = 3 }
+        const m = M[s], e = pp[m] ? pp[m][t * CC[m] + K[s]] : -30; u[s] = b + (e > floor ? e : floor) - (on[s] ? 0 : blank); bp[row + s] = k;
+      }
+      for (let n = 0; n <= N; n++) F[n] = E[n] - rest * nb;
+      [v, u] = [u, v];
+    }
+    let f = 0, s = -1; for (let n = 1; n <= N; n++) if (F[n] > F[f]) f = n;
+    for (let n = 0; n < N; n++) for (const z of [last[n], last[n] - 1]) if (z >= first[n] && v[z] > (s < 0 ? F[f] : v[s])) s = z;
+    const out = []; let cur = null; const open = n => cur = { l: n, at: [] }; if (s >= 0) open(ln[s]);
+    for (let t = T - 1; t >= 0; t--) {
+      if (s < 0) { const b = fb[t * (N + 1) + f]; if (b) { s = last[f - 1] - (b - 1); open(f - 1) } continue }
+      if (on[s]) { const w = L[cur.l][tk[s][3]][2], o = cur.at[w] || (cur.at[w] = { s: 0, e: (t + 1) * 0.02, q: 0, n: 0 }); o.s = t * 0.02; o.q += Math.max(floor, pp[M[s]] ? pp[M[s]][t * CC[M[s]] + K[s]] : -30); o.n++ }
+      const k = bp[t * W + s]; if (k === 3) { out.push(cur); f = ent[t * N + cur.l]; s = -1 } else s -= k;
+    }
+    for (const r of out) for (const o of r.at) if (o) o.q /= o.n; return out.reverse();
+  }
+
+  // English inside a Thai song is sung the Thai way, and the Thai letter model hears it that way: spell it as it sounds (121,744 words, CMU Pronouncing Dictionary)
+  let SAY = null; const ROUGH = { a: 'า', b: 'บ', c: 'ค', d: 'ด', e: 'เ', f: 'ฟ', g: 'ก', h: 'ฮ', i: 'ิ', j: 'จ', k: 'ค', l: 'ล', m: 'ม', n: 'น', o: 'อ', p: 'พ', q: 'ค', r: 'ร', s: 'ส', t: 'ท', u: 'ุ', v: 'ว', w: 'ว', x: 'ส', y: 'ย', z: 'ซ' };
+  async function thaiWay(given, L) {
+    if (!SAY) { const r = await fetch('m/say-en.txt'); if (!r.ok) throw new Error('HTTP ' + r.status); SAY = new Map((await r.text()).split('\n').map(l => l.split(' '))) }
+    const say = w => { if (SAY.has(w)) return SAY.get(w); for (let k = w.length - 1; k > 0; k--) if (SAY.has(w.slice(0, k)) && SAY.has(w.slice(k))) return SAY.get(w.slice(0, k)) + SAY.get(w.slice(k)); return Array.from(w, c => ROUGH[c] || '').join('') };
+    for (const l of given) { let prev = ''; for (const w of l) { const t = w.t === 'ๆ' ? prev : w.t; prev = t; w.k = Array.from(t.toLowerCase().replace(/['’]/g, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').replace(/[a-z]+/g, say)).filter(c => c !== ' ' && c !== 'ๆ' && c in L).map(c => [0, c]) } }
+  }
+  const warp = (x, f) => { if (f === 1) return x; const n = Math.floor((x.length - 1) / f), y = new Float32Array(n); for (let i = 0; i < n; i++) { const p = i * f, k = Math.floor(p); y[i] = x[k] + (x[k + 1] - x[k]) * (p - k) } return y };
+
   let pool = [], runId = 0, kept = null; // the last song's voice and what was heard in it
   function stop() { runId++; pool.forEach(w => w.end()); pool = []; if (ear) { const e = ear; ear = null; e.exit().catch(() => { }) } }
   const mean = (a, f) => a.length ? a.reduce((s, x) => s + f(x), 0) / a.length : 0;
@@ -235,10 +306,15 @@ const AutoSync = (() => {
         const k = Object.keys(w).filter(l => w[l] > all * 0.12); if (k.length > 1) langs = k.map(l => l === 'latin' || l === '' ? 'en' : l); else if (k.length && k[0] !== 'latin' && k[0] !== 'en') langs = k;
       }
       const LT = await Promise.all(['thai', 'world'].map(async k => (await fetch(`m/letters-${k}.json`)).json()));
+      const thai = lines.length > 0 && lines.some(l => isThai(l.trim()[0] || '') || /[\u0e00-\u0e7f]/.test(l)), latinOnly = lines.length && !thai;
+      const need = thai ? ['thai'] : latinOnly ? ['world'] : !langs.length ? ['thai', 'world'] : [...(langs.includes('th') ? ['thai'] : []), ...(langs.some(l => l !== 'th') ? ['world'] : [])];
+      say('plan', 0, { seconds: buf.duration, thai, need, ear: !thai, unknown: !lines.length && !langs.length, split: !kept || kept.file !== file });
+      const bg = (name, got, of, again) => { if (me === runId) report('ahead', 0, { name, got, of, again }) };
+      const fetchRest = async () => { for (const k of need) { early(k, bg); try { await ahead[k].end } catch (e) { } } };
       if (!kept || kept.file !== file) {
         const vm = await model('split', bytes('get-split'));
         await pull('ort-wasm-simd-threaded.wasm', (got, again) => say('get-engine', got / SIZE.engine, { got, of: SIZE.engine, again }));
-        say('split', 0, { opening: true });
+        fetchRest(); say('split', 0, { opening: true });
         await Promise.all(pool.map(w => w.call({ op: 'load', name: 'vocal', model: vm.slice().buffer })));
 
         const jobs = []; for (let p = 0; p < len; p += STEP) jobs.push(p);
@@ -286,6 +362,20 @@ const AutoSync = (() => {
         P[m] = { p, C, at };
       }
       const ready = async list => { for (const m of [0, 1]) { const need = new Set(list.flat().flatMap(w => w.k.filter(k => k[0] === m).map(k => k[1]))); if ([...need].some(c => !P[m] || !(c in P[m].at))) await hear(m, need) } };
+      // the same voice heard four ways: bare and with some music, at full speed and slowed down. Averaged, they agree on what is sung far more often than any one of them.
+      async function hearThai() {
+        const A = LT[0], keep = Object.keys(A).filter(c => c.length === 1 && c !== ' '), cols = [A._nothing, A[' '], ...keep.map(c => A[c])], C = cols.length, sum = new Float32Array(T * C), ways = [[x, 1], [xm, 1], [x, 0.85], [xm, 0.85]];
+        if (inUse !== 'thai') { const am = await model('thai', bytes('get-thai')); say('time', 0, { opening: true }); for (const w of pool) await w.call({ op: 'load', name: 'align', model: am.slice().buffer }); inUse = 'thai' }
+        const jobs = [], got = ways.map(([y, f]) => { const z = warp(y, f), n = Math.floor(z.length / 320), q = new Float32Array(n * C).fill(-20); for (let p = 0; p < z.length; p += 20 * SR) jobs.push([z, q, n, Math.max(0, p - 2 * SR), Math.min(z.length, p + 22 * SR), p, p + 20 * SR]); return { q, n, f } });
+        await each(pool, jobs, async (w, [z, q, n, a, b, s, end]) => {
+          const c = new Float32Array(Math.max(b - a, 4000)); c.set(z.subarray(a, b));
+          const o = (await w.call({ op: 'letters', x: c, cols, norm: cols }, [c.buffer])).p, off = (s - a) / 320, t0 = s / 320;
+          for (let t = 0; t < (end - s) / 320 && t0 + t < n && (off + t + 1) * C <= o.length; t++) q.set(o.subarray((off + t) * C, (off + t + 1) * C), (t0 + t) * C);
+        }, q => say('time', q));
+        for (const { q, n, f } of got) for (let t = 0; t < T; t++) { const p = t / f, i = Math.min(n - 1, Math.floor(p)), j = Math.min(n - 1, i + 1), r = Math.min(1, p - i); for (let c = 0; c < C; c++) sum[t * C + c] += (Math.exp(q[i * C + c]) * (1 - r) + Math.exp(q[j * C + c]) * r) / got.length }
+        for (let i = 0; i < sum.length; i++) sum[i] = Math.log(sum[i] + 1e-12);
+        P[0] = { p: sum, C, at: Object.fromEntries(keep.map((c, i) => [c, i + 2])) }; P[1] = null;
+      }
       const clear = ws => { let q = 0, n = 0; for (const w of ws) { q += (w.at ? w.at.q : -9) * w.k.length; n += w.k.length } return n ? q / n : -9 };
       // put each try's words on the voice, and say how well they fit what is heard there
       const fit = async tries => {
@@ -294,8 +384,9 @@ const AutoSync = (() => {
         for (const h of tries) { const A = lay(P, h.w, Math.max(0, Math.round((h.a - 0.3) * 50)), Math.min(T, Math.round((h.b + 0.3) * 50))); h.w.forEach((w, i) => w.at = A[i]); h.q = clear(h.w) }
       };
 
-      let heard = [], phr = [];
-      try {
+      if (thai) { await thaiWay(given, LT[0]); await hearThai() }
+      let heard = [], phr = [], deaf = false;
+      if (!thai) try {
         let real_ = null;
         const ask = async (a, b, lang, among) => {
           let k = [quality, a, b, lang, among].join('|');
@@ -346,12 +437,13 @@ const AutoSync = (() => {
         await fit(extra.flat());
         for (const g of extra) if (g.length) { const h = g.reduce((a, b) => b.q > a.q ? b : a); if (h.q > AutoSync.sure && h.w.reduce((n, w) => n + w.k.length, 0) >= 8) { h.extra = true; heard.push(h) } }
         if (ear) { await ear.exit(); ear = null }
-      } catch (e) { if (free || me !== runId) throw e; console.log('no second opinion', e); heard = [] }
+      } catch (e) { if (free || me !== runId) throw e; console.log('no second opinion', e); heard = []; deaf = true; if (ear) { const w = ear; ear = null; w.exit().catch(() => { }) } }
       if (free && !heard.length) throw new Error('ไม่ได้ยินเสียงร้องในเพลงนี้');
-      await ready(given);
+      if (!thai) await ready(given);
+      if (AutoSync.peek) AutoSync.peek({ x, xm, P, T, heard, phr, given });
       say('place', 0);
 
-      let out, spans; const ws = [];
+      let out, spans, lost = []; const ws = [];
       heard.sort((a, b) => a.a - b.a).forEach((h, k) => h.w.forEach((w, i) => {
         w.piece = k; if (!i) w.sp = true;
         if (w.at) { w.s = w.at.s; w.e = Math.max(w.at.e, w.s + 0.05); w.o = ws.length; ws.push(w) } else if (ws.length && !w.k.length && ws[ws.length - 1].piece === k) ws[ws.length - 1].t += (w.sp ? ' ' : '') + w.t;
@@ -362,29 +454,17 @@ const AutoSync = (() => {
         const L = breakUp(ws); out = L.map(l => joinW(l).replace(/[,、，]$/, '').trim());
         spans = L.map(l => ({ s: l[0].s, e: l[l.length - 1].e, low: mean(l, w => w.at.q) < AutoSync.doubt }));
       } else {
-        const flat = given.flatMap(l => l.map((w, i) => (w.br = i === 0, w)));
-        // several languages: a Thai line belongs where Thai was heard, and nothing belongs where nobody sings
-        if (phr.length) for (const m of [0, 1]) if (P[m]) { const q = P[m].pen = new Float32Array(T).fill(AutoSync.wrong * 3); for (const h of phr) q.fill((h.lang === 'th' ? 0 : 1) === m ? 0 : AutoSync.wrong, Math.round(h.a * 50), Math.round(h.b * 50)) }
-        let A = lay(P, flat, 0, T); if (ws.length) { windows(flat, ws, A); if (flat.some(w => w.win)) A = lay(P, flat, 0, T) }
-        if (!A.some(Boolean)) throw new Error('เนื้อยาวเกินความยาวเพลง หรือไม่มีตัวอักษรที่อ่านได้');
-        flat.forEach((w, j) => w.at = A[j]); out = lines;
+        const L = given.map(l => l.flatMap((w, i) => w.k.map(([m, c]) => [m, P[m].at[c], i])));
+        const rows = sung(P, L, T, thai ? { gain: 4.5, floor: -7 } : { gain: 5, floor: -8, hint: 15, heard: ws, words: given }).map(r => ({ l: r.l, w: r.at.filter(Boolean), at: r.at })).filter(r => r.w.length);
+        if (!rows.length) throw new Error('ไม่ได้ยินเนื้อที่วางในเพลงนี้เลย เช็กว่าเป็นเนื้อของเพลงนี้ หรือลบเนื้อออกแล้วให้ระบบแกะเอง');
         // at least half of a line's words were also heard at that very time: no reason to doubt it
-        const backed = g => { let m = 0; const near = ws.filter(w => w.s > g[0].at.s - 0.6 && w.s < g[g.length - 1].at.e + 0.6); for (const w of g) if (near.some(h => alike(bare(h.t), bare(w.t)) >= 0.8 && Math.abs(h.s - w.at.s) < 0.6)) m++; return m >= g.length / 2 };
-        spans = given.map(l => {
-          const g = l.filter(w => w.at); if (!g.length) return null;
-          const s = g[0].at.s, f = Math.round(s * 50), h = lay(P, g.slice(0, 2).map(w => ({ ...w, k: w.k.slice(0, 5) })), f, Math.min(T, f + 60)).find(Boolean);
-          return { s, e: g[g.length - 1].at.e, low: !backed(g) && ((ws.length && !g.some(w => w.k[0][0] === 0)) || -clear(l) - (h ? h.q : -9) / 2 > 4.8) };
-        });
-        for (let i = 0; i < spans.length;) {  // lines with nothing to listen for share the gap they sit in
-          if (spans[i]) { i++; continue }
-          let j = i; while (j < spans.length && !spans[j]) j++;
-          const lo = i ? spans[i - 1].e : 0, hi = j < spans.length ? spans[j].s : buf.duration, d = Math.min(4, Math.max(0.3, (hi - lo) / (j - i)));
-          for (let k = i; k < j; k++) spans[k] = { s: lo + d * (k - i), e: lo + d * (k - i + 1), low: true };
-          i = j;
-        }
+        const backed = r => { const g = given[r.l], s = r.w[0].s, e = r.w[r.w.length - 1].e, near = ws.filter(w => w.s > s - 0.6 && w.s < e + 0.6); let m = 0; g.forEach((w, i) => { if (r.at[i] && near.some(h => alike(bare(h.t), bare(w.t)) >= 0.8 && Math.abs(h.s - r.at[i].s) < 0.6)) m++ }); return m >= g.length / 2 };
+        out = rows.map(r => lines[r.l]);
+        spans = rows.map(r => { let q = 0, n = 0; for (const w of r.w) { q += w.q * w.n; n += w.n } q /= n; const s = r.w[0].s, e = r.w[r.w.length - 1].e; return { s, e, q, low: !(ws.length && backed(r)) && (q < AutoSync.faint || e - s < 0.3) } });
+        lost = lines.filter((l, i) => L[i].length && !rows.some(r => r.l === i));
       }
-      return { lines: out, spans, duration: buf.duration, words: ws.map(({ t, sp, s, e, piece, at }) => ({ t, sp, s, e, piece, q: at.q })), heard: heard.map(({ a, b, lang, text, q, extra }) => ({ a, b, lang, text, q, extra })) };
+      return { lines: out, lost, deaf, spans, duration: buf.duration, words: ws.map(({ t, sp, s, e, piece, at }) => ({ t, sp, s, e, piece, q: at.q })), heard: heard.map(({ a, b, lang, text, q, extra }) => ({ a, b, lang, text, q, extra })) };
     } finally { if (me === runId) stop() }
   }
-  return { run, stop, have, LANG, EARS, patience: 25e3, wrong: 4, doubt: -6.5, sure: -3.5 };
+  return { run, stop, have, LANG, EARS, patience: 25e3, wrong: 4, doubt: -6.5, sure: -3.5, faint: -4.2, _: { split, letters, lay, windows, sung, bare, alike } };
 })();

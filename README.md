@@ -22,3 +22,5 @@
 To run it locally, serve this folder over http, for example `python3 -m http.server`.
 
 Third-party parts keep their own licences: ONNX Runtime Web and wllama (MIT), Qwen3-ASR, Omnilingual-ASR and the Thai model (Apache-2.0).
+
+`m/say-en.txt` (English words spelled the way they sound in Thai) is made from the CMU Pronouncing Dictionary; its licence is in `m/say-en-LICENSE.txt`.
