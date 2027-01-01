@@ -277,6 +277,42 @@ const AutoSync = (() => {
     for (const r of out) for (const o of r.at) if (o) o.q /= o.n; return out.reverse();
   }
 
+  const timed = R => R.map(r => { const w = r.at.filter(Boolean); let q = 0, n = 0; for (const o of w) { q += o.q * o.n; n += o.n } return { ...r, w, q: q / n, s: w.length ? w[0].s : 0, e: w.length ? w[w.length - 1].e : 0 } }).filter(r => r.w.length);
+
+  // ---- pasted takes ----
+  // Many songs paste the same recorded hook twice, to the sample. Finds such pairs: [{lag, same}] - `same[i]` says the voice at i half-seconds comes again `lag` seconds later.
+  function fft(re, im) {
+    const n = re.length; for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t } }
+    for (let s = 2; s <= n; s <<= 1) { const h = s >> 1, c = new Float64Array(h), d = new Float64Array(h); for (let k = 0; k < h; k++) { c[k] = Math.cos(2 * Math.PI * k / s); d[k] = -Math.sin(2 * Math.PI * k / s) }
+      for (let i = 0; i < n; i += s) for (let k = 0; k < h; k++) { const a = i + k, b = a + h, x = re[b] * c[k] - im[b] * d[k], y = re[b] * d[k] + im[b] * c[k]; re[b] = re[a] - x; im[b] = im[a] - y; re[a] += x; im[a] += y } }
+  }
+  function pasted(x) {
+    const q = 4, r = SR / q, n = Math.floor(x.length / q), y = new Float32Array(n); for (let i = 0; i < n; i++) y[i] = (x[i * q] + x[i * q + 1] + x[i * q + 2] + x[i * q + 3]) / 4;
+    let N = 1; while (N < 2 * n) N <<= 1; const re = new Float32Array(N), im = new Float32Array(N); re.set(y); fft(re, im); for (let i = 0; i < N; i++) { re[i] = re[i] * re[i] + im[i] * im[i]; im[i] = 0 } fft(re, im);
+    const out = [], h = r / 2;
+    for (let go = 0; go < 4; go++) {
+      let k = 0; for (let i = 10 * r; i < n; i++) if (re[i] > re[k] || !k) k = i; for (let i = Math.max(0, k - r / 10); i < Math.min(n, k + r / 10); i++) re[i] = -1e9;
+      const same = []; for (let t = 0; t + k + r < n; t += h) { let a = 0, b = 0, c = 0; for (let i = t; i < t + r; i++) { a += y[i] * y[i + k]; b += y[i] * y[i]; c += y[i + k] * y[i + k] } same.push(b / r > 1e-5 && a / Math.sqrt(b * c + 1e-12) > 0.25 ? 1 : 0) }
+      if (same.reduce((a, b) => a + b, 0) < 12) continue;
+      for (let i = 0, z = -99; i < same.length; i++) if (same[i]) { if (i - z <= 8) same.fill(1, z, i); z = i } // short holes: breaths, or other sounds on top
+      for (const i of same.flatMap((v, i) => v ? [i] : [])) for (let j = 1; j <= 1; j++) { if (i - j >= 0) same[i - j] = same[i - j] || 2; if (i + j < same.length) same[i + j] = same[i + j] || 2 } // the edges are soft
+      out.push({ lag: k / r, same: same.map(v => v ? 1 : 0) });
+    }
+    return out;
+  }
+  // a line found in one copy of a pasted hook but missing in the other is sung there too
+  function echo(rows, pairs, name) {
+    rows = rows.slice(); const proof = r => r.w.reduce((t, w) => t + w.n * Math.max(0.1, w.q + 5.5), 0), shift = (r, d) => ({ ...r, s: r.s + d, e: r.e + d, w: r.w.map(w => ({ ...w, s: w.s + d, e: w.e + d })), at: r.at.map(w => w && { ...w, s: w.s + d, e: w.e + d }), copy: true });
+    for (const { lag, same } of pairs) {
+      const inside = r => { let n = 0, m = 0; for (let i = Math.round(r.s * 2); i <= r.e * 2; i++) { n++; m += same[i] || 0 } return m > n * 0.6 }, twin = (r, d) => rows.some(z => name(z) === name(r) && Math.abs(z.s - r.s - d) < 0.8);
+      for (const [r, d] of rows.filter(r => !r.copy).flatMap(r => [[r, lag], [r, -lag]]).filter(([r, d]) => inside(d > 0 ? r : { s: r.s + d, e: r.e + d })).sort((a, b) => b[0].q - a[0].q)) {
+        if (!rows.includes(r) || twin(r, d)) continue; const c = shift(r, d), over = rows.filter(z => Math.min(z.e, c.e) - Math.max(z.s, c.s) > 0.3 * Math.min(z.e - z.s, c.e - c.s));
+        if (over.some(z => z.copy || twin(z, -d)) || over.reduce((t, z) => t + proof(z), 0) > proof(r) * 0.5) continue; rows = rows.filter(z => !over.includes(z)); rows.push(c);
+      }
+    }
+    return rows.sort((a, b) => a.s - b.s);
+  }
+
   // English inside a Thai song is sung the Thai way, and the Thai letter model hears it that way: spell it as it sounds (121,744 words, CMU Pronouncing Dictionary)
   let SAY = null; const ROUGH = { a: 'า', b: 'บ', c: 'ค', d: 'ด', e: 'เ', f: 'ฟ', g: 'ก', h: 'ฮ', i: 'ิ', j: 'จ', k: 'ค', l: 'ล', m: 'ม', n: 'น', o: 'อ', p: 'พ', q: 'ค', r: 'ร', s: 'ส', t: 'ท', u: 'ุ', v: 'ว', w: 'ว', x: 'ส', y: 'ย', z: 'ซ' };
   async function thaiWay(given, L) {
@@ -455,16 +491,17 @@ const AutoSync = (() => {
         spans = L.map(l => ({ s: l[0].s, e: l[l.length - 1].e, low: mean(l, w => w.at.q) < AutoSync.doubt }));
       } else {
         const L = given.map(l => l.flatMap((w, i) => w.k.map(([m, c]) => [m, P[m].at[c], i])));
-        const rows = sung(P, L, T, thai ? { gain: 4.5, floor: -7 } : { gain: 5, floor: -8, hint: 15, heard: ws, words: given }).map(r => ({ l: r.l, w: r.at.filter(Boolean), at: r.at })).filter(r => r.w.length);
+        kept.pairs = kept.pairs || pasted(x);
+        const rows = echo(timed(sung(P, L, T, thai ? { gain: 4.5, floor: -7 } : { gain: 5, floor: -8, hint: 15, heard: ws, words: given })), kept.pairs, r => bare(lines[r.l]));
         if (!rows.length) throw new Error('ไม่ได้ยินเนื้อที่วางในเพลงนี้เลย เช็กว่าเป็นเนื้อของเพลงนี้ หรือลบเนื้อออกแล้วให้ระบบแกะเอง');
         // at least half of a line's words were also heard at that very time: no reason to doubt it
         const backed = r => { const g = given[r.l], s = r.w[0].s, e = r.w[r.w.length - 1].e, near = ws.filter(w => w.s > s - 0.6 && w.s < e + 0.6); let m = 0; g.forEach((w, i) => { if (r.at[i] && near.some(h => alike(bare(h.t), bare(w.t)) >= 0.8 && Math.abs(h.s - r.at[i].s) < 0.6)) m++ }); return m >= g.length / 2 };
         out = rows.map(r => lines[r.l]);
-        spans = rows.map(r => { let q = 0, n = 0; for (const w of r.w) { q += w.q * w.n; n += w.n } q /= n; const s = r.w[0].s, e = r.w[r.w.length - 1].e; return { s, e, q, low: !(ws.length && backed(r)) && (q < AutoSync.faint || e - s < 0.3) } });
+        spans = rows.map(r => ({ s: r.s, e: r.e, q: r.q, low: !(ws.length && backed(r)) && (r.q < AutoSync.faint || r.e - r.s < 0.3) }));
         lost = lines.filter((l, i) => L[i].length && !rows.some(r => r.l === i));
       }
       return { lines: out, lost, deaf, spans, duration: buf.duration, words: ws.map(({ t, sp, s, e, piece, at }) => ({ t, sp, s, e, piece, q: at.q })), heard: heard.map(({ a, b, lang, text, q, extra }) => ({ a, b, lang, text, q, extra })) };
     } finally { if (me === runId) stop() }
   }
-  return { run, stop, have, LANG, EARS, patience: 25e3, wrong: 4, doubt: -6.5, sure: -3.5, faint: -4.2, _: { split, letters, lay, windows, sung, bare, alike } };
+  return { run, stop, have, LANG, EARS, patience: 25e3, wrong: 4, doubt: -6.5, sure: -3.5, faint: -4.2, _: { split, letters, lay, windows, sung, timed, pasted, echo, bare, alike } };
 })();
