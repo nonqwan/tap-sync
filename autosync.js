@@ -191,7 +191,7 @@ const AutoSync = (() => {
     const out = []; for (let j = n; j > 0; j = from[j]) out.unshift(ws.slice(from[j], j)); return out;
   }
 
-  let pool = [], runId = 0;
+  let pool = [], runId = 0, kept = null; // the last song's voice and what was heard in it
   function stop() { runId++; pool.forEach(w => w.end()); pool = []; if (ear) { const e = ear; ear = null; e.exit().catch(() => { }) } }
   const mean = (a, f) => a.length ? a.reduce((s, x) => s + f(x), 0) / a.length : 0;
 
@@ -210,27 +210,31 @@ const AutoSync = (() => {
         const k = Object.keys(w).filter(l => w[l] > all * 0.12); if (k.length > 1) langs = k.map(l => l === 'latin' || l === '' ? 'en' : l); else if (k.length && k[0] !== 'latin' && k[0] !== 'en') langs = k;
       }
       const LT = await Promise.all(['thai', 'world'].map(async k => (await fetch(`m/letters-${k}.json`)).json()));
-      const vm = await model('split', p => say('โหลดตัวแยกเสียงร้อง', p));
-      await Promise.all(pool.map(w => w.call({ op: 'load', name: 'vocal', model: vm.slice().buffer })));
+      if (!kept || kept.file !== file) {
+        const vm = await model('split', p => say('โหลดตัวแยกเสียงร้อง', p));
+        await Promise.all(pool.map(w => w.call({ op: 'load', name: 'vocal', model: vm.slice().buffer })));
 
-      const jobs = []; for (let p = 0; p < len; p += STEP) jobs.push(p);
-      const vL = new Float32Array(len), vR = new Float32Array(len), wt = new Float32Array(len);
-      const fade = Float32Array.from({ length: SEP }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * (i + 1) / (SEP + 1)) + 1e-3);
-      await each(pool, jobs, async (w, p) => {
-        const l = new Float32Array(SEP), r = new Float32Array(SEP); l.set(L0.subarray(p, p + SEP)); r.set(R0.subarray(p, p + SEP));
-        const o = await w.call({ op: 'separate', l, r }, [l.buffer, r.buffer]);
-        for (let i = 0; i < SEP && p + i < len; i++) { vL[p + i] += o.l[i] * fade[i]; vR[p + i] += o.r[i] * fade[i]; wt[p + i] += fade[i] }
-      }, p => say('แยกเสียงร้องออกจากดนตรี', p));
-      await Promise.all(pool.map(w => w.call({ op: 'free' })));
-      const oc = new OfflineAudioContext(1, Math.ceil(len / 44100 * SR), SR), vb = oc.createBuffer(1, len, 44100), mono = vb.getChannelData(0);
-      for (let i = 0; i < len; i++) mono[i] = (vL[i] + vR[i]) / 2 / Math.max(wt[i], 1e-6);
-      const src = oc.createBufferSource(); src.buffer = vb; src.connect(oc.destination); src.start();
-      const x = (await oc.startRendering()).getChannelData(0), T = Math.floor(x.length / 320);
-      // the lyric writer hears words better with a little of the music left in (26 songs measured); timing uses the bare voice
-      const xm = await (async () => {
-        const c = new OfflineAudioContext(1, x.length, SR), b = c.createBuffer(1, len, 44100), d = b.getChannelData(0); for (let i = 0; i < len; i++) d[i] = mono[i] * 0.7 + (L0[i] + R0[i]) * 0.15;
-        const q = c.createBufferSource(); q.buffer = b; q.connect(c.destination); q.start(); return (await c.startRendering()).getChannelData(0);
-      })();
+        const jobs = []; for (let p = 0; p < len; p += STEP) jobs.push(p);
+        const vL = new Float32Array(len), vR = new Float32Array(len), wt = new Float32Array(len);
+        const fade = Float32Array.from({ length: SEP }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * (i + 1) / (SEP + 1)) + 1e-3);
+        await each(pool, jobs, async (w, p) => {
+          const l = new Float32Array(SEP), r = new Float32Array(SEP); l.set(L0.subarray(p, p + SEP)); r.set(R0.subarray(p, p + SEP));
+          const o = await w.call({ op: 'separate', l, r }, [l.buffer, r.buffer]);
+          for (let i = 0; i < SEP && p + i < len; i++) { vL[p + i] += o.l[i] * fade[i]; vR[p + i] += o.r[i] * fade[i]; wt[p + i] += fade[i] }
+        }, p => say('แยกเสียงร้องออกจากดนตรี', p));
+        await Promise.all(pool.map(w => w.call({ op: 'free' })));
+        const oc = new OfflineAudioContext(1, Math.ceil(len / 44100 * SR), SR), vb = oc.createBuffer(1, len, 44100), mono = vb.getChannelData(0);
+        for (let i = 0; i < len; i++) mono[i] = (vL[i] + vR[i]) / 2 / Math.max(wt[i], 1e-6);
+        const src = oc.createBufferSource(); src.buffer = vb; src.connect(oc.destination); src.start();
+        const x = (await oc.startRendering()).getChannelData(0);
+        // the lyric writer hears words better with a little of the music left in (26 songs measured); timing uses the bare voice
+        const xm = await (async () => {
+          const c = new OfflineAudioContext(1, x.length, SR), b = c.createBuffer(1, len, 44100), d = b.getChannelData(0); for (let i = 0; i < len; i++) d[i] = mono[i] * 0.7 + (L0[i] + R0[i]) * 0.15;
+          const q = c.createBufferSource(); q.buffer = b; q.connect(c.destination); q.start(); return (await c.startRendering()).getChannelData(0);
+        })();
+        kept = { file, x, xm, said: new Map() };
+      }
+      const { x, xm, said } = kept, T = Math.floor(x.length / 320);
 
       const free = !lines.length, given = free ? [] : lines.map(split); given.forEach(w => letters(w, LT));
 
@@ -265,7 +269,15 @@ const AutoSync = (() => {
 
       let heard = [], phr = [];
       try {
-        const ask = await openEar(xm, quality, say), C = cuts(x), one = langs.length === 1 ? langs[0] : null, real = h => /\p{L}/u.test(h.text); let i = 0;
+        let real_ = null;
+        const ask = async (a, b, lang, among) => {
+          let k = [quality, a, b, lang, among].join('|');
+          // heard before without being told the language, and it was this one: same words
+          if (!said.has(k) && lang && !among) { const f = [quality, a, b, null, undefined].join('|'); if (said.has(f) && said.get(f).lang === lang) k = f }
+          if (!said.has(k)) { real_ = real_ || await openEar(xm, quality, say); said.set(k, await real_(a, b, lang, among)) }
+          const h = { ...said.get(k) }; if (me === runId) report(null, 0, h.text); return h;
+        };
+        const C = cuts(x), one = langs.length === 1 ? langs[0] : null, real = h => /\p{L}/u.test(h.text); let i = 0;
         if (langs.length < 2) for (const [a, b] of C) { say('แกะเนื้อเพลงจากเสียงร้อง', i++ / C.length); const h = await ask(a, b, one); if (real(h)) heard.push(h) }
         await fit(heard);
         const sum = {}; for (const h of heard) sum[h.lang] = (sum[h.lang] || 0) + width(h.text) * (h.q > -3 ? 1 : 0.2);
@@ -306,7 +318,7 @@ const AutoSync = (() => {
         }
         await fit(extra.flat());
         for (const g of extra) if (g.length) { const h = g.reduce((a, b) => b.q > a.q ? b : a); if (h.q > AutoSync.sure && h.w.reduce((n, w) => n + w.k.length, 0) >= 8) { h.extra = true; heard.push(h) } }
-        await ear.exit(); ear = null;
+        if (ear) { await ear.exit(); ear = null }
       } catch (e) { if (free || me !== runId) throw e; console.log('no second opinion', e); heard = [] }
       if (free && !heard.length) throw new Error('ไม่ได้ยินเสียงร้องในเพลงนี้');
       await ready(given);
