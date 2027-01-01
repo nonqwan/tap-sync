@@ -166,7 +166,7 @@ select{min-height:44px;max-width:100%;border:1px solid var(--line);border-radius
   </label>
   <div id="work" hidden>
     <div><h2 class="big" id="aT" aria-live="polite"></h2><p id="aS"></p></div>
-    <div id="live" aria-hidden="true"></div>
+    <div aria-hidden="true"><p id="draft" style="font-size:15px;margin-bottom:6px" hidden>ร่างแรกที่ได้ยิน ยังแก้ต่อ</p><div id="live"></div></div>
     <div><canvas class="wave" id="prog" role="img" aria-label="ความคืบหน้า"></canvas>
       <ol class="steps" id="steps"><li>แยกเสียงร้อง</li><li>ฟังเนื้อ</li><li>จับเวลา</li></ol></div>
     <div class="foot"><span id="keep">เปิดแท็บนี้ค้างไว้ ไปทำอย่างอื่นได้ ดูเปอร์เซ็นต์ที่ชื่อแท็บ</span><span><button id="aStop">หยุด</button> <button id="aGo" hidden></button></span></div>
@@ -290,14 +290,14 @@ async function start(){
     lines=L;cues=L.map(()=>null);syncedWith=audioFile.name;auto=false;save();show('done');setTap(true);return;
   }
   stopRun();const me=++runNo,given=clean(lyr.value),file=audioFile,t0=Date.now();let load=0,mark=t0,wasLoad=false,step=0,from=null;busy=true;overall=0;
-  show('work');$('live').innerHTML='';$('aStop').hidden=false;$('aGo').hidden=true;$('keep').hidden=false;
+  show('work');$('live').innerHTML='';$('draft').hidden=true;$('aStop').hidden=false;$('aGo').hidden=true;$('keep').hidden=false;
   used=JSON.stringify([given,picked(),$('qual').value]);
   const tick=(what,p)=>{
     const now=Date.now(),dl=/^โหลดตัว/.test(what);if(wasLoad)load+=now-mark;mark=now;wasLoad=dl;
     const r=PART.find(r=>r[0].test(what));if(r&&!dl){overall=Math.max(overall,r[2]+(r[3]-r[2])*Math.min(1,p||0));step=r[1]}
     const pc=Math.round(overall*100),spent=now-t0-load;if(!from||step&&!from.s)from={s:step,o:overall,t:spent};const did=overall-from.o,all=overall>.1&&!(from.s&&spent<2e4)?spent*(1/overall-1)/6e4:null,left=from.s&&did>.08?(spent-from.t)/did*(1-overall)/6e4:all;
     $('aT').textContent=dl&&/ครั้งแรก/.test(what)?`กำลังโหลด ${Math.round((p||0)*100)}%`:`กำลังทำซับ ${pc}%`;
-    $('aS').textContent=dl?what.replace('ครั้งแรกครั้งเดียว','ทำครั้งเดียว เก็บไว้ในเครื่อง'):/หลายภาษา/.test(what)?'เพลงนี้มีหลายภาษา กำลังฟังทีละวลี':left==null?'กำลังประเมินเวลา':left<1?'เหลือไม่ถึงนาที':`เหลือราว ${Math.ceil(left)} นาที`;
+    $('aS').textContent=dl?what.replace('ครั้งแรกครั้งเดียว','ทำครั้งเดียว เก็บไว้ในเครื่อง'):/หลายภาษา/.test(what)?'กำลังฟังซ้ำทีละวลี ให้ได้ภาษาที่ถูก':left==null?'กำลังประเมินเวลา':overall>.9?'ใกล้เสร็จแล้ว':`เหลือราว ${Math.ceil(left*1.5)} นาที`;
     [...$('steps').children].forEach((li,i)=>li.className=i===step?'on':'');
     document.title=`${pc}% Tap Sync`;paintProg();
   };
@@ -305,7 +305,7 @@ async function start(){
     const r=await AutoSync.run(file,given,{langs:picked(),quality:$('qual').value},(what,p,heard)=>{
       if(me!==runNo)return;
       if(what)return tick(what,p);
-      if(heard){const q=document.createElement('p');q.textContent=heard;$('live').append(q);while($('live').children.length>3)$('live').firstChild.remove()}
+      if(heard){$('draft').hidden=false;const q=document.createElement('p');q.textContent=heard;$('live').append(q);while($('live').children.length>3)$('live').firstChild.remove()}
     });
     if(me!==runNo)return;busy=false;
     // each line stays a moment after the last word, but never over the next one
