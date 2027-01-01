@@ -176,7 +176,7 @@ const AutoSync = (() => {
       try { await Promise.race([ready, new Promise((_, no) => stuck = no)]) } finally { clearTimeout(late); stuck = null }
       return w;
     };
-    let gpu = !!(navigator.gpu && await navigator.gpu.requestAdapter().catch(() => null)), w; say('words', 0, { opening: true });
+    let gpu = !!(navigator.gpu && await navigator.gpu.requestAdapter().catch(() => null)), w; say('get-ear', 0, { got: 0, of: E.mb * 1e6 });
     const cpu = async () => { try { await Promise.race([ear.exit(), new Promise(r => setTimeout(r, 4000))]) } catch (_) { } gpu = false; return make(false) };
     try { w = await make(gpu) } catch (e) { if (!gpu) throw e; w = await cpu() }
     say('words', 0, { first: true });
