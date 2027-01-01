@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tap Sync ซับเพลงอัตโนมัติ</title>
+<meta name="description" content="โยนไฟล์เพลงเข้ามา แล้วได้เนื้อเพลงพร้อมเวลาเป็นไฟล์ .srt สำหรับ YouTube ฟังได้ทั้งไทย อังกฤษ และเพลงหลายภาษา เพลงไม่ถูกส่งออกจากเครื่อง">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Anuphan:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a backstage tool, quick and confident, nothing in the way
+   IDEA: a cue sheet at the mixing desk: one big tap pad, a running list of cues
+   PICTURE: the player with live subtitle overlay plus the giant tap pad
+   COLOUR and TYPE: near-black stage, hot red accent, warm white ink; Anuphan
+   LAYOUT: two columns (player+pad | lyrics+cues), stacks under 820px */
+:root{color-scheme:light dark;--bg:light-dark(#f6f3f1,#111012);--panel:light-dark(#fff,#1b191c);--ink:light-dark(#171416,#f3eee9);--mute:light-dark(#6c6468,#9d9499);--line:light-dark(#e4dcd9,#2c292d);--red:#e5262f;--red2:light-dark(#fde5e5,#3a1517)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Anuphan,system-ui,sans-serif;overflow-x:clip}
+button,input,textarea{font:inherit;color:inherit}
+button{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);padding:0 14px;cursor:pointer}
+button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+button:disabled{opacity:.45;cursor:default}
+.pri{background:var(--red);border-color:var(--red);color:#fff;font-weight:600}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{padding:22px max(4vw,16px) 6px;display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 16px}
+h1{margin:0;font-size:clamp(28px,4vw,40px);line-height:1.05;font-weight:800}
+h1 b{color:var(--red)}
+header p{margin:0;color:var(--mute);max-width:70ch}
+main{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:20px;padding:14px max(4vw,16px) 40px;max-width:1300px}
+@media(max-width:820px){main{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px}
+h2{font-size:17px;margin:0 0 10px;font-weight:600}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.hint{color:var(--mute);font-size:14px;margin:6px 0 0}
+</style>
+<header><h1>Tap <b>Sync</b> ซับเพลง</h1><p>โยนไฟล์เพลงเข้ามา แล้วรอ ระบบแกะเนื้อและใส่เวลาให้เอง ได้ไฟล์ .srt ไปอัปโหลดขึ้น YouTube</p></header>
+<main>
+<section>
+<style>
+.stage{position:relative;background:#000;border-radius:16px;overflow:hidden;aspect-ratio:16/9;display:grid;place-items:center}
+.stage video{width:100%;height:100%;object-fit:contain}
+.drop{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:#cfc6c1;padding:20px;cursor:pointer;border:2px dashed #4a4448;border-radius:16px}
+.drop.over{border-color:var(--red);background:#2a0f11}
+.sub{position:absolute;left:5%;right:5%;bottom:7%;text-align:center;font-size:clamp(15px,2.4vw,24px);font-weight:600;color:#fff;text-shadow:0 2px 6px #000,0 0 2px #000;pointer-events:none}
+.sub span{background:#000a;padding:2px 10px;border-radius:6px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.pad{margin-top:14px;width:100%;min-height:150px;border-radius:18px;border:0;background:var(--red);color:#fff;display:grid;gap:4px;place-content:center;text-align:center;padding:14px;box-shadow:0 8px 0 #9e141b;transition:transform .06s,box-shadow .06s}
+.pad:active,.pad.hit{transform:translateY(6px);box-shadow:0 2px 0 #9e141b}
+.pad small{opacity:.8;font-size:13px}
+.pad .now{font-size:clamp(18px,2.6vw,26px);font-weight:800;line-height:1.2}
+.pad .nx{opacity:.75;font-size:14px}
+.keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-top:12px}
+.keys kbd{font:600 12px/1 system-ui;border:1px solid var(--line);border-radius:5px;padding:3px 6px;margin-left:6px;color:var(--mute)}
+.time{font-variant-numeric:tabular-nums;white-space:nowrap}
+.seek{display:flex;align-items:center;gap:10px;margin-top:10px}
+.seek input{flex:1;accent-color:var(--red);height:44px}
+.seek .time{font-size:14px;color:var(--mute)}
+</style>
+<div class="stage" id="stage">
+  <video id="vid" playsinline hidden></video>
+  <label class="drop" id="drop" for="file"><div><b style="font-size:19px;color:#fff">โยนไฟล์เพลงหรือวิดีโอตรงนี้</b><br>mp3, wav, mp4 · เพลงอยู่ในเครื่องคุณ ไม่ถูกส่งไปไหน</div></label>
+  <input type="file" id="file" accept="audio/*,video/*,.txt,.lrc" multiple hidden>
+  <div class="sub" id="sub"></div>
+</div>
+<style>
+.auto{margin-top:14px;border-radius:16px;background:var(--red2);padding:14px 16px}
+.auto h2{margin:0;font-size:18px}.auto p{margin:2px 0 0}
+.bar{height:10px;border-radius:6px;background:var(--line);margin:10px 0 4px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:var(--red);transition:width .3s}
+.cues li.low{background:light-dark(#fff6e0,#2a2312)}.cues li.low .t::after{content:" ควรฟังเช็ก";color:light-dark(#8a5a00,#f0c060)}
+.opt{border:0;margin:12px 0 0;padding:0;font-size:15px}.opt legend{padding:0;margin-bottom:6px}.opt small{color:var(--mute);font-size:13px}
+.opt label{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);cursor:pointer}.opt label:has(:checked){border-color:var(--red);font-weight:600}.opt input{accent-color:var(--red);width:18px;height:18px}
+label.opt{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.opt select{min-height:44px;max-width:100%;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:inherit;font:inherit;padding:0 8px}
+details.more{margin-top:16px}details.more summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}
+</style>
+<div class="auto" aria-live="polite"><h2 id="aT">โยนเพลงเข้ามาได้เลย</h2><p id="aS">ระบบเริ่มเองทันที</p>
+<div class="bar" id="aB" hidden><i></i></div>
+<div class="row" style="margin-top:8px"><button class="pri" id="aGo" hidden>เริ่มซับเพลงนี้</button><button id="aStop" hidden>หยุด</button><button id="aBack" hidden>เอาซับเพลงก่อนกลับมา</button></div>
+<fieldset class="opt"><legend>อยากให้แม่นขึ้น บอกภาษาในเพลง <small>(ไม่บอกก็ได้ เลือกได้หลายภาษา)</small></legend><div class="row" id="langs"></div></fieldset>
+<label class="opt">ตัวแกะเนื้อ <select id="qual"><option value="fine">ละเอียด · โหลดครั้งแรก 1.6 GB</option><option value="fast">เบาเครื่อง · โหลดครั้งแรก 0.7 GB</option></select></label></div>
+<div class="seek"><span class="time" id="clock">0:00.0</span><input type="range" id="seek" min="0" max="0" step="0.1" value="0" aria-label="เลื่อนตำแหน่งเพลง"><span class="time" id="dur">0:00.0</span></div>
+<div class="row" style="margin-top:6px">
+  <button id="play">▶ เล่น</button>
+  <button id="back5">−5 วิ</button>
+  <button id="back1">−1 วิ</button>
+  <button id="fwd1">+1 วิ</button>
+  <button id="fwd5">+5 วิ</button>
+  <label class="row" style="margin-left:auto;gap:6px;font-size:14px">ความเร็ว
+    <select id="rate" style="min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);padding:0 8px;font:inherit"><option value="0.75">0.75×</option><option value="1" selected>1×</option></select></label>
+</div>
+<details class="more"><summary>แตะเวลาเอง (เผื่ออยากแก้มือ)</summary>
+<button class="pad" id="pad" disabled><small>แตะ / Space = ท่อนนี้เริ่มตอนนี้</small><span class="now" id="now">วางเนื้อเพลงก่อน</span><span class="nx" id="nx"></span></button>
+<div class="keys">
+  <button id="endBtn" disabled>จบท่อน (ช่วงเงียบ)<kbd>Enter</kbd></button>
+  <button id="undo" disabled>ย้อนแตะล่าสุด<kbd>⌫</kbd></button>
+  <button id="restart">เริ่มแตะใหม่หมด</button>
+</div>
+<p class="hint">เคล็ดลับ: แตะตอนเริ่มร้องท่อนนั้น ท่อนก่อนหน้าจะจบให้อัตโนมัติ ถ้ามีช่วงดนตรีเปล่า กด “จบท่อน” ไว้ แตะพลาดกด ⌫ แล้วระบบจะย้อนเพลงกลับ 3 วิ</p></details>
+</section>
+
+<section>
+<style>
+textarea{width:100%;min-height:170px;border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:10px 12px;font-size:16px;resize:vertical}
+.cues{list-style:none;margin:12px 0 0;padding:0;max-height:430px;overflow:auto;border-top:1px solid var(--line)}
+.cues li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 10px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--line)}
+.cues li.cur{background:var(--red2)}
+.cues .n{color:var(--mute);font-size:13px;width:2.2em;text-align:right}
+.cues .t{font-size:13px;color:var(--mute)}
+.cues .t button{min-height:32px;padding:0 6px;font-size:13px;border-radius:7px}
+.nudge{display:flex;gap:4px}
+.btnl{display:inline-flex;align-items:center;min-height:44px;border-radius:10px;border:1px solid var(--red);color:var(--red);padding:0 14px;cursor:pointer;font-weight:600}
+.btnl:focus-within{outline:3px solid var(--red);outline-offset:2px}
+.cues li.gap{background:light-dark(#fff6e0,#2a2312)}
+.cues .t button[data-set]{border-color:var(--red);color:var(--red)}
+.ed{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.ed input{width:84px;min-height:36px;border:1px solid var(--red);border-radius:7px;background:var(--bg);padding:0 6px;font-size:16px;font-variant-numeric:tabular-nums}
+.nudge button{min-height:36px;min-width:40px;padding:0 6px;font-size:13px}
+.out{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;align-items:center}
+.off{display:flex;gap:6px;align-items:center;font-size:14px}
+.off input{width:80px;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:0 8px;font-size:16px}
+#msg{font-size:14px;color:var(--mute)}
+</style>
+<div class="card">
+  <h2>เนื้อเพลง <small style="color:var(--mute);font-weight:400">มีก็วาง ไม่มีก็เว้นว่างไว้</small></h2>
+  <textarea id="lyr" placeholder="เว้นว่างไว้ ระบบจะแกะเนื้อจากเสียงร้องให้&#10;ถ้ามีเนื้ออยู่แล้ว วางตรงนี้ คำจะตรงกว่า&#10;หนึ่งบรรทัด = หนึ่งซับ"></textarea>
+  <p class="hint">บรรทัดยาวเกินไปจะอ่านไม่ทัน แนะนำไม่เกิน ~40 ตัวอักษรต่อบรรทัด บรรทัดหัวข้ออย่าง [Chorus] ใส่ไว้ได้ ระบบข้ามให้</p>
+  <div class="row" style="margin-top:10px">
+    <label class="btnl" for="srtIn">นำเข้าไฟล์ .srt</label>
+    <input type="file" id="srtIn" accept=".srt,.vtt,text/plain" hidden>
+    <span class="hint" style="margin:0">เปิดซับที่ทำไว้มาแก้ต่อ (เนื้อเพลงและเวลาเดิมในหน้านี้จะถูกแทนที่)</span>
+  </div>
+</div>
+<div class="card" style="margin-top:16px">
+  <h2>ซับที่ได้ <span id="count" style="color:var(--mute);font-weight:400"></span></h2>
+  <p class="hint" style="margin:0">คลิกเวลา = กระโดดไปฟัง · ดับเบิลคลิกเวลา = พิมพ์แก้เอง (เช่น 1:23.4) · ปุ่ม −/+ = ขยับทีละ 0.1 วิ · เพิ่มบรรทัดกลางทางได้ เวลาเดิมไม่เลื่อน บรรทัดใหม่ขึ้นสีเหลือง กด “ใส่เวลาตอนนี้” หรือดับเบิลคลิกเพื่อพิมพ์เวลา</p>
+  <ul class="cues" id="cues"></ul>
+  <div class="out">
+    <label class="off">ชดเชยเวลาตอบสนอง <input id="off" type="number" step="0.05" value="0"> วิ</label>
+    <button class="pri" id="dl">ดาวน์โหลด .srt</button>
+    <button id="copy">คัดลอกข้อความ SRT</button>
+    <span id="msg"></span>
+  </div>
+</div>
+</section>
+</main>
+
+<script src="coi.js"></script>
+<script src="autosync.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const vid=$('vid'),pad=$('pad'),lyr=$('lyr');
+let lines=[],cues=[],syncedWith='',idx=0,dl=null,editing=-1,seekTimer=null,dragging=false;
+const parseT=v=>{v=String(v).trim();if(!v)return null;const p=v.split(':');let t=p.length>1?(+p[0])*60+(+p[1]):+v;return isFinite(t)&&t>=0?t:NaN};
+const esc=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=t=>{t=Math.max(0,t);const m=Math.floor(t/60),s=(t%60).toFixed(1).padStart(4,'0');return m+':'+s};
+const srtT=t=>{t=Math.max(0,t);const ms=Math.round(t*1000),h=Math.floor(ms/3600000),m=Math.floor(ms/60000)%60,s=Math.floor(ms/1000)%60,r=ms%1000;return String(h).padStart(2,'0')+':'+String(m).padStart(2,'0')+':'+String(s).padStart(2,'0')+','+String(r).padStart(3,'0')};
+const save=()=>{try{localStorage.setItem('tapsync3',JSON.stringify({l:lyr.value,c:cues,o:$('off').value,f:syncedWith,a:auto}))}catch(e){}};
+
+function remap(oL,nL,oC){
+  const n=oL.length,m=nL.length,D=Array.from({length:n+1},()=>new Int32Array(m+1));
+  for(let i=n-1;i>=0;i--)for(let j=m-1;j>=0;j--)D[i][j]=oL[i]===nL[j]?D[i+1][j+1]+1:Math.max(D[i+1][j],D[i][j+1]);
+  const out=new Array(m).fill(null);let i=0,j=0,gi=0,gj=0;
+  const flush=()=>{if(i-gi===j-gj)for(let k=0;k<i-gi;k++)out[gj+k]=oC[gi+k]||null};
+  while(i<n&&j<m){
+    if(oL[i]===nL[j]){flush();out[j]=oC[i]||null;i++;j++;gi=i;gj=j}
+    else if(D[i+1][j]>=D[i][j+1])i++;else j++;
+  }
+  i=n;j=m;flush();
+  return out;
+}
+const lastTimed=()=>{for(let i=cues.length-1;i>=0;i--)if(cues[i])return i;return -1};
+const nextIdx=()=>lastTimed()+1;
+function parse(remapIt=true){
+  const nL=lyr.value.split('\n').map(s=>s.trim()).filter(s=>s&&!/^[\[(].*[\])]$/.test(s)||/^\(.*\)$/.test(s));
+  cues=remapIt&&lines.length?remap(lines,nL,cues):nL.map((_,i)=>cues[i]||null);
+  lines=nL;idx=nextIdx();render(true);
+}
+function offset(){return parseFloat($('off').value)||0}
+function finalCues(){
+  const o=offset(),dur=isFinite(vid.duration)?vid.duration:Infinity;
+  const L=cues.map((c,i)=>c?{s:c.s,e:c.e,t:lines[i]||''}:null).filter(Boolean).sort((x,y)=>x.s-y.s);
+  return L.map((c,k)=>{
+    const s=c.s+o;let e=c.e!=null?c.e+o:(L[k+1]?L[k+1].s+o:Math.min(c.s+o+3,dur));
+    if(e<=s)e=s+0.5;return {s,e,t:c.t};
+  });
+}
+function render(scroll){
+  const ready=lines.length>0&&!vid.hidden;
+  pad.disabled=!ready||idx>=lines.length;
+  $('now').textContent=!lines.length?'วางเนื้อเพลงก่อน':vid.hidden?'เลือกไฟล์เพลงก่อน':idx<lines.length?lines[idx]:'แตะครบทุกท่อนแล้ว 🎉';
+  $('nx').textContent=idx+1<lines.length?'ถัดไป: '+lines[idx+1]:'';
+  const lt=lastTimed(),last=cues[lt];
+  $('undo').disabled=lt<0;
+  $('endBtn').disabled=!last||last.e!=null;
+  const done=cues.filter(Boolean).length;
+  $('count').textContent=lines.length?`${done}/${lines.length}`:'';
+  const sc=$('cues').scrollTop;
+  $('cues').innerHTML=lines.map((t,i)=>{
+    const c=cues[i];
+    const tm=editing===i
+      ?`<span class="ed"><input data-f="s" value="${c?fmt(c.s):''}" placeholder="0:00.0" aria-label="เวลาเริ่ม"> – <input data-f="e" value="${c&&c.e!=null?fmt(c.e):''}" placeholder="อัตโนมัติ" aria-label="เวลาจบ"><button data-ok="${i}">บันทึก</button></span>`
+      :c?`<button data-seek="${i}" class="time" title="คลิก = ไปฟัง, ดับเบิลคลิก = แก้เวลา">${fmt(c.s)}${c.e!=null?' – '+fmt(c.e):''}</button>`
+      :i<idx?`<button data-set="${i}" class="time" title="คลิก = ใส่เวลาตอนนี้, ดับเบิลคลิก = พิมพ์เวลา">+ ใส่เวลาตอนนี้</button>`:'<span>—</span>';
+    const nd=c?`<span class="nudge"><button data-n="${i}" data-d="-0.1" aria-label="เลื่อนเร็วขึ้น">−</button><button data-n="${i}" data-d="0.1" aria-label="เลื่อนช้าลง">+</button></span>`:'<span></span>';
+    return `<li class="${i===idx?'cur':''}${!c&&i<idx?' gap':''}${c&&c.low?' low':''}"><span class="n">${i+1}</span><span>${esc(t)}<div class="t">${tm}</div></span>${nd}</li>`;
+  }).join('');
+  $('cues').scrollTop=sc;
+  const ed=$('cues').querySelector('.ed input');
+  if(ed){ed.focus();ed.select()}
+  else if(scroll){const cur=$('cues').querySelector('.cur');if(cur&&document.activeElement!==lyr)cur.scrollIntoView({block:'nearest'})}
+}
+function tap(){
+  if(pad.disabled)return;
+  if(editing>=0){editing=-1}
+  const t=vid.currentTime,prev=cues[lastTimed()];
+  if(prev&&prev.e==null&&prev.s>=t)return;
+  if(vid.paused)vid.play().catch(()=>{});
+  cues[idx]={s:t,e:null};idx=nextIdx();
+  pad.classList.add('hit');setTimeout(()=>pad.classList.remove('hit'),90);
+  save();render(true);
+}
+function endLine(){const l=cues[lastTimed()];if(l&&l.e==null&&vid.currentTime>l.s){l.e=vid.currentTime;save();render()}}
+function undo(){
+  const i=lastTimed();if(i<0)return;const l=cues[i];
+  if(l.e!=null)l.e=null;else cues[i]=null;
+  idx=nextIdx();const p=cues[lastTimed()];vid.currentTime=Math.max(0,(p?p.s:l.s)-3);save();render(true);
+}
+function load(f){
+  if(!f)return;
+  if(dl)URL.revokeObjectURL(dl);dl=URL.createObjectURL(f);
+  audioFile=f;vid.src=dl;vid.hidden=false;$('drop').hidden=true;
+  $('msg').textContent='โหลด '+f.name+' แล้ว';render();
+}
+
+$('file').addEventListener('change',e=>{take([...e.target.files]);e.target.value=''});
+const ts=s=>{const m=s.trim().replace(',','.').split(':').map(Number);return m.length===3?m[0]*3600+m[1]*60+m[2]:m[0]*60+m[1]};
+$('srtIn').addEventListener('change',async e=>{
+  const f=e.target.files[0];if(!f)return;
+  const txt=(await f.text()).replace(/^﻿/,'').replace(/\r/g,'');
+  const L=[],C=[];
+  for(const blk of txt.split(/\n\s*\n/)){
+    const rows=blk.split('\n').map(r=>r.trim()).filter(Boolean);
+    const ti=rows.findIndex(r=>r.includes('-->'));if(ti<0)continue;
+    const [a,b]=rows[ti].split('-->'),s=ts(a),en=ts(b.trim().split(/\s/)[0]);
+    const t=rows.slice(ti+1).join(' ').replace(/<[^>]*>/g,'').trim();
+    if(!t||!isFinite(s))continue;
+    L.push(t);C.push({s,e:isFinite(en)?en:null});
+  }
+  e.target.value='';
+  if(!L.length){$('msg').textContent='อ่านไฟล์นี้ไม่ได้ ตรวจว่าเป็นไฟล์ .srt';return}
+  $('off').value=0;lyr.value=L.join('\n');cues=C;editing=-1;parse(false);save();
+  $('msg').textContent=`นำเข้า ${L.length} ท่อนจาก ${f.name} แล้ว`;
+});
+const st=$('stage');
+st.addEventListener('dragover',e=>{e.preventDefault();$('drop').classList.add('over')});
+st.addEventListener('dragleave',()=>$('drop').classList.remove('over'));
+st.addEventListener('drop',e=>{e.preventDefault();$('drop').classList.remove('over');take([...e.dataTransfer.files])});
+
+// ---- Auto Sync ----
+let audioFile=null,busy=false,runNo=0,auto=false,prev=null;
+const phone=/iPhone|iPad|Android/i.test(navigator.userAgent)||(navigator.maxTouchPoints>1&&/Mac/.test(navigator.platform));
+function panel(t,s,{bar=null,go=null,stop=false}={}){
+  $('aT').textContent=t;$('aS').textContent=s;$('aB').hidden=bar==null;if(bar!=null)$('aB').firstElementChild.style.width=Math.round(bar*100)+'%';
+  $('aGo').hidden=!go;if(go)$('aGo').textContent=go;$('aStop').hidden=!stop;
+}
+async function take(files){
+  const txt=files.find(f=>/\.(txt|lrc)$/i.test(f.name)),snd=files.find(f=>f!==txt&&!/\.(srt|vtt|json)$/i.test(f.name));
+  if(txt){stopRun();lyr.value=(await txt.text()).replace(/^\uFEFF/,'').replace(/^(\[[^\]]*\])+/gm,'');cues=[];syncedWith='';parse(false);save()}
+  if(snd){stopRun();load(snd)}
+  if(txt||snd)ready();
+}
+// one song file is enough to start; lyrics and language only make it more exact
+const picked=()=>[...document.querySelectorAll('#langs input:checked')].map(x=>x.value);
+function ready(){
+  if(busy)return;
+  if(!audioFile)return panel(lines.length&&!syncedWith?`มีเนื้อแล้ว ${lines.length} บรรทัด`:'โยนเพลงเข้ามาได้เลย',lines.length&&!syncedWith?'โยนไฟล์เพลงเข้ามา ระบบจะใส่เวลาให้':'ไม่ต้องมีเนื้อก็ได้ ระบบแกะจากเสียงร้องให้เอง');
+  if(phone)return panel('ต้องเปิดในคอม','ตัวฟังเพลงใช้หน่วยความจำมากเกินที่มือถือไหว ในมือถือยังวางเนื้อแล้วแตะเวลาเองได้');
+  if(syncedWith&&syncedWith!==audioFile.name){  // what is in the box belongs to the last song: keep it aside, start clean
+    prev={l:lyr.value,c:cues,f:syncedWith,a:auto};lyr.value='';cues=[];syncedWith='';auto=false;parse(false);$('aBack').hidden=false;
+  }
+  if(cues.some(Boolean))return panel('เพลงนี้มีเวลาแล้ว','ทำใหม่จะแทนที่ของเดิมทั้งหมด',{go:'ซับใหม่ทั้งเพลง'});
+  start();
+}
+function stopRun(){if(busy){runNo++;busy=false;AutoSync.stop()}}
+async function start(){
+  stopRun();const me=++runNo,given=auto?[]:[...lines],file=audioFile,t0=Date.now();busy=true;
+  try{
+    const r=await AutoSync.run(file,given,{langs:picked(),quality:$('qual').value},(what,p)=>{if(me===runNo)panel(what,`${file.name} · ${given.length?'ใช้เนื้อที่วางไว้ '+given.length+' บรรทัด':'แกะเนื้อให้เอง'} · ผ่านไป ${fmt((Date.now()-t0)/1000).slice(0,-2)} นาที เปิดหน้านี้ค้างไว้`,{bar:p,stop:true})});
+    if(me!==runNo)return;busy=false;const L=r.lines;auto=!given.length;
+    // each line stays a moment after the last word, but never over the next one
+    const sp=r.spans,nx=i=>{for(let k=i+1;k<sp.length;k++)if(sp[k])return sp[k].s;return r.duration};
+    const C=sp.map((x,i)=>x?{s:+Math.max(0,x.s-0.05).toFixed(2),e:+Math.max(x.s+0.2,Math.min(x.e+0.6,nx(i)-0.06)).toFixed(2),...(x.low?{low:1}:{})}:null);
+    lyr.value=L.join('\n');lines=L;cues=C;$('off').value=0;editing=-1;syncedWith=file.name;idx=nextIdx();save();render(true);
+    const low=C.filter(c=>!c||c.low).length;
+    if(low>L.length/2)panel('เพลงนี้น่าจะเพี้ยน',`ระบบฟังเสียงร้องไม่ชัด ${low} จาก ${L.length} บรรทัด ${auto?'เลือกภาษาในเพลง หรือวางเนื้อจริง แล้วลองอีกครั้ง':'เช็กว่าเนื้อตรงกับเพลง หรือแตะเวลาเอง'}`,{go:'ลองใหม่'});
+    else panel(`เสร็จแล้ว ${L.length} บรรทัด`,low?`มี ${low} บรรทัดสีเหลืองที่ระบบไม่มั่นใจ ฟังเช็กแค่ตรงนั้นก่อน แล้วโหลด .srt`:auto?'เนื้อแกะจากเสียง คำอาจผิดบ้าง แก้ในช่องเนื้อเพลงได้เลย เวลาไม่เลื่อน':'กดเล่นดูซับบนจอ แล้วโหลด .srt ได้เลย');
+  }catch(e){if(me!==runNo)return;busy=false;console.log('autosync',e);
+    panel('ซับเพลงนี้ไม่สำเร็จ',/decode/i.test(e.message+e.name)?'เปิดไฟล์เสียงนี้ไม่ได้ ลองไฟล์ mp3 หรือ wav':e.message,{go:'ลองใหม่'})}
+}
+$('aGo').addEventListener('click',start);
+$('aStop').addEventListener('click',()=>{stopRun();panel('หยุดแล้ว','เวลาเดิมยังอยู่',{go:'เริ่มซับเพลงนี้'})});
+lyr.addEventListener('paste',()=>setTimeout(()=>{if(audioFile&&!busy){syncedWith='';auto=false;cues=[];parse(false);save();ready()}},0));
+lyr.addEventListener('input',()=>{const had=cues.some(Boolean);stopRun();parse();save();if(had)return;auto=false;if(audioFile&&!phone)panel(lines.length?`มีเนื้อแล้ว ${lines.length} บรรทัด`:'ไม่มีเนื้อ ระบบจะแกะให้เอง','พร้อมแล้วกดเริ่ม',{go:'เริ่มซับเพลงนี้'})});
+$('aBack').addEventListener('click',()=>{if(!prev)return;stopRun();lyr.value=prev.l;cues=prev.c;syncedWith=prev.f;auto=prev.a;prev=null;$('aBack').hidden=true;parse(false);save();panel('ได้ซับเพลงก่อนกลับมาแล้ว',syncedWith)});
+const LN={th:'ไทย',en:'อังกฤษ',ja:'ญี่ปุ่น',ko:'เกาหลี',zh:'จีน',es:'สเปน',fr:'ฝรั่งเศส',de:'เยอรมัน',id:'อินโดนีเซีย',vi:'เวียดนาม'};
+$('langs').innerHTML=Object.entries(LN).map(([k,v])=>`<label><input type="checkbox" value="${k}">${v}</label>`).join('');
+$('langs').addEventListener('change',()=>{if(busy){stopRun();panel('เปลี่ยนภาษาแล้ว','กดเริ่มเพื่อฟังใหม่ตามภาษาที่เลือก',{go:'เริ่มใหม่'})}else if(audioFile)panel('เปลี่ยนภาษาแล้ว','ฟังใหม่จะแทนที่ซับเดิม',{go:'ฟังใหม่ตามภาษานี้'})});
+(async()=>{const g=navigator.gpu&&await navigator.gpu.requestAdapter().catch(()=>null);if(!g&&(navigator.hardwareConcurrency||2)<8||(navigator.deviceMemory||8)<8)$('qual').value='fast'})();
+$('off').addEventListener('input',save);
+pad.addEventListener('click',tap);
+$('endBtn').addEventListener('click',endLine);
+$('undo').addEventListener('click',undo);
+$('restart').addEventListener('click',()=>{if($('restart').dataset.sure){cues=lines.map(()=>null);idx=0;vid.currentTime=0;vid.pause();delete $('restart').dataset.sure;$('restart').textContent='เริ่มแตะใหม่หมด';save();render()}else{$('restart').dataset.sure=1;$('restart').textContent='กดอีกครั้งเพื่อยืนยัน';setTimeout(()=>{delete $('restart').dataset.sure;$('restart').textContent='เริ่มแตะใหม่หมด'},3000)}});
+$('play').addEventListener('click',()=>{if(vid.hidden)return;vid.paused?vid.play().catch(()=>{}):vid.pause()});
+const jump=d=>{if(!vid.hidden)vid.currentTime=Math.min(Math.max(0,vid.currentTime+d),vid.duration||Infinity)};
+$('back5').addEventListener('click',()=>jump(-5));
+$('back1').addEventListener('click',()=>jump(-1));
+$('fwd1').addEventListener('click',()=>jump(1));
+$('fwd5').addEventListener('click',()=>jump(5));
+const sk=$('seek');
+sk.addEventListener('input',()=>{dragging=true;$('clock').textContent=fmt(+sk.value)});
+sk.addEventListener('change',()=>{vid.currentTime=+sk.value;dragging=false});
+vid.addEventListener('loadedmetadata',()=>{sk.max=vid.duration||0;$('dur').textContent=fmt(vid.duration||0)});
+$('rate').addEventListener('change',e=>{vid.playbackRate=+e.target.value});
+vid.addEventListener('play',()=>$('play').textContent='❚❚ หยุด');
+vid.addEventListener('pause',()=>$('play').textContent='▶ เล่น');
+vid.addEventListener('loadedmetadata',render);
+vid.addEventListener('timeupdate',()=>{
+  const t=vid.currentTime;if(!dragging){$('clock').textContent=fmt(t);sk.value=t}
+  const c=finalCues().find(c=>t>=c.s&&t<c.e);
+  $('sub').innerHTML=c?'<span>'+esc(c.t)+'</span>':'';
+});
+function saveEdit(i){
+  const box=$('cues').querySelector('.ed');if(!box)return;
+  const s=parseT(box.querySelector('[data-f=s]').value),e=parseT(box.querySelector('[data-f=e]').value);
+  if(s==null||isNaN(s)||isNaN(e)||(e!=null&&e<=s)){$('msg').textContent='เวลาไม่ถูกต้อง ใช้รูปแบบ 1:23.4 และเวลาจบต้องหลังเวลาเริ่ม';return}
+  cues[i]={s,e};editing=-1;$('msg').textContent='แก้เวลาท่อน '+(i+1)+' แล้ว';save();render();
+}
+$('cues').addEventListener('dblclick',e=>{
+  const b=e.target.closest('[data-seek],[data-set]');if(!b)return;
+  clearTimeout(seekTimer);editing=+(b.dataset.seek??b.dataset.set);render();
+});
+$('cues').addEventListener('keydown',e=>{
+  if(!e.target.closest('.ed'))return;
+  e.stopPropagation();
+  if(e.key==='Enter'){e.preventDefault();saveEdit(editing)}
+  if(e.key==='Escape'){editing=-1;render()}
+});
+$('cues').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.ok!=null){saveEdit(+b.dataset.ok);return}
+  if(b.dataset.seek!=null){const i=+b.dataset.seek;clearTimeout(seekTimer);seekTimer=setTimeout(()=>{vid.currentTime=Math.max(0,cues[i].s-0.5);vid.play().catch(()=>{})},250)}
+  if(b.dataset.set!=null){const i=+b.dataset.set;clearTimeout(seekTimer);seekTimer=setTimeout(()=>{if(vid.hidden)return;cues[i]={s:vid.currentTime,e:null};save();render()},250)}
+  if(b.dataset.n!=null){const c=cues[+b.dataset.n],d=+b.dataset.d;delete c.low;c.s=Math.max(0,+(c.s+d).toFixed(2));if(c.e!=null)c.e=+(c.e+d).toFixed(2);save();render()}
+});
+const typing=t=>t===lyr||t.closest&&t.closest('.ed')||(t.tagName==='INPUT'&&t.type!=='range')||t.tagName==='SELECT';
+document.addEventListener('keyup',e=>{if(e.code==='Space'&&!typing(e.target))e.preventDefault()},true);
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(b&&e.detail>0)b.blur()},true);
+document.addEventListener('keydown',e=>{
+  if(typing(e.target))return;
+  if(e.code==='Space'){e.preventDefault();if(!e.repeat)tap()}
+  else if(e.key==='Enter'){e.preventDefault();endLine()}
+  else if(e.key==='Backspace'){e.preventDefault();undo()}
+  else if(e.key==='ArrowLeft'){e.preventDefault();jump(e.shiftKey?-5:-1)}
+  else if(e.key==='ArrowRight'){e.preventDefault();jump(e.shiftKey?5:1)}
+});
+
+const srt=()=>finalCues().map((c,i)=>`${i+1}\n${srtT(c.s)} --> ${srtT(c.e)}\n${c.t}\n`).join('\n');
+$('copy').addEventListener('click',async()=>{
+  if(!cues.some(Boolean)){$('msg').textContent='ยังไม่มีคิว';return}
+  try{await navigator.clipboard.writeText(srt());$('msg').textContent='คัดลอกแล้ว วางใน Notepad แล้วบันทึกเป็นไฟล์ .srt'}catch(e){$('msg').textContent='คัดลอกไม่ได้ ลองปุ่มดาวน์โหลด'}
+});
+let dlns=null;
+$('dl').addEventListener('click',async()=>{
+  if(!cues.some(Boolean)){$('msg').textContent='ยังไม่มีคิว';return}
+  const name=(syncedWith||'subtitles').replace(/\.[^.]*$/,'')+'.srt',blob=new Blob(['\uFEFF'+srt()],{type:'application/x-subrip'});
+  if(!dlns){const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),9e3);$('msg').textContent='ดาวน์โหลดแล้ว';return}
+  try{await dlns.save({filename:name,data:blob});$('msg').textContent='บันทึกไฟล์แล้ว'}catch(e){$('msg').textContent='ไม่ได้บันทึก ลองใหม่หรือใช้ปุ่มคัดลอก'}
+});
+
+try{const d=JSON.parse(localStorage.getItem('tapsync3')||'null');if(d){lyr.value=d.l||'';cues=d.c||[];if(d.o!=null)$('off').value=d.o;syncedWith=d.f||'';auto=!!d.a}}catch(e){}
+parse();ready();
+if(window.claude&&claude.use)claude.use('downloads').then(n=>{dlns=n}).catch(()=>{});
+}
+</script>
+</body>
+</html>

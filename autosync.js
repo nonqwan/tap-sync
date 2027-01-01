@@ -1,0 +1,300 @@
+// Song in, timed lines out. With lyrics it only times them; without, it first writes the lyrics down. The song never leaves this computer.
+const AutoSync = (() => {
+  const SR = 16000, SEP = 1024 * 255, STEP = Math.floor(SEP * 0.9);
+  const PARTS = { split: 1, thai: 8, world: 8 };
+  const cache = {
+    open: () => new Promise((ok, no) => { const r = indexedDB.open('tapsync-models', 1); r.onupgradeneeded = () => r.result.createObjectStore('m'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) }),
+    async get(k) { try { const db = await this.open(); return await new Promise((ok, no) => { const r = db.transaction('m').objectStore('m').get(k); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) }) } catch (e) { return null } },
+    async put(k, v) { try { const db = await this.open(); await new Promise((ok, no) => { const t = db.transaction('m', 'readwrite'); t.objectStore('m').put(v, k); t.oncomplete = ok; t.onerror = t.onabort = () => no(t.error) }) } catch (e) { } }
+  };
+  async function model(name, progress) {
+    const n = PARTS[name], bufs = [];
+    for (let i = 0; i < n; i++) {
+      const path = `m/${name}-${String(i).padStart(2, '0')}.bin`;
+      let b = await cache.get(path);
+      if (!b) { const r = await fetch(path); if (!r.ok) throw new Error('โหลดตัวฟังเพลงไม่ครบ'); b = await r.arrayBuffer(); await cache.put(path, b) }
+      bufs.push(b); progress((i + 1) / n);
+    }
+    // the parts are one gzip file cut into pieces
+    return new Uint8Array(await new Response(new Blob(bufs).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+  }
+  function spawn() {
+    const w = new Worker('engine.js'), wait = new Map(); let id = 0;
+    w.onmessage = e => { const p = wait.get(e.data.id); wait.delete(e.data.id); e.data.error ? p.no(new Error(e.data.error)) : p.ok(e.data) };
+    w.onerror = e => { for (const p of wait.values()) p.no(new Error(e.message || 'worker')); wait.clear() };
+    return { call: (m, tr = []) => new Promise((ok, no) => { m.id = ++id; wait.set(id, { ok, no }); w.postMessage(m, tr) }), end: () => { w.terminate(); for (const p of wait.values()) p.no(new Error('stopped')); wait.clear() } };
+  }
+  const each = async (pool, jobs, fn, tick) => { let i = 0, done = 0; await Promise.all(pool.map(async w => { while (i < jobs.length) { const j = jobs[i++]; await fn(w, j); tick(++done / jobs.length) } })) };
+
+
+  // ---- text ----
+  const isThai = c => c >= '\u0e00' && c <= '\u0e7f', WORDLESS = /[\p{scx=Thai}\p{scx=Lao}\p{scx=Khmer}\p{scx=Myanmar}\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]/u;
+  const seg = window.Intl && Intl.Segmenter ? new Intl.Segmenter('th', { granularity: 'word' }) : null;
+  const tidy = t => t.normalize('NFC').replace(/\u0e4d\u0e32/g, '\u0e33').replace(/’/g, "'");
+  // a line -> words: {t: text as shown, sp: a space comes before it}
+  function split(line) {
+    const out = [];
+    tidy(line).split(/\s+/).filter(Boolean).forEach((w, i) => {
+      if (seg && WORDLESS.test(w)) { let first = true; for (const { segment: t } of seg.segment(w)) { if (!/[\p{L}\p{M}\p{N}]/u.test(t) && t !== 'ๆ' && out.length && !first) out[out.length - 1].t += t; else out.push({ t, sp: first && i > 0 }); first = false } }
+      else out.push({ t: w, sp: i > 0 });
+    });
+    return out;
+  }
+  // which model hears this letter: 0 = Thai, 1 = every other language
+  const owner = c => isThai(c) ? 0 : 1;
+  function letters(words, L) {  // fills w.k = [[model, letter id], ...]
+    let prev = '';
+    for (const w of words) {
+      const t = w.t === 'ๆ' ? prev : w.t.replace(/ๆ/g, ''); if (w.t !== 'ๆ') prev = t;
+      w.k = Array.from(t.toLowerCase()).filter(c => /[\p{L}\p{M}\p{N}']/u.test(c)).map(c => [owner(c), c]).filter(([m, c]) => c in L[m]);
+    }
+  }
+
+  // ---- Viterbi: the best way to lay the letters, in order, over frames t0..t1. ----
+  // `P[m]` holds {p, C, at} for each model. A letter and the rest after it are judged by the model that knows that letter.
+  function lay(P, words, t0, t1, floor = -9) {
+    const tk = []; // [model, column, word]
+    words.forEach((w, i) => { if (!w.k.length) return; if (tk.length && (w.sp || w.br)) { const m = tk[tk.length - 1][0]; tk.push([m, 1, -1]) } for (const [m, c] of w.k) tk.push([m, P[m].at[c], i]) });
+    const S = tk.length, T = t1 - t0, W = 2 * S + 1, out = words.map(() => null); if (!S || S > T) return out;
+    const M = Uint8Array.from({ length: W }, (_, s) => tk[Math.min(S - 1, Math.max(0, (s & 1 ? s : s - 1) >> 1))][0]), K = Int32Array.from({ length: W }, (_, s) => s & 1 ? tk[s >> 1][1] : 0);
+    const same = Uint8Array.from({ length: W }, (_, s) => s > 2 && s & 1 && !(tk[s >> 1][0] === tk[(s >> 1) - 1][0] && tk[s >> 1][1] === tk[(s >> 1) - 1][1]) ? 1 : 0);
+    const pp = P.map(x => x && x.p), CC = P.map(x => x && x.C), lo = new Int32Array(W), hi_ = new Int32Array(W).fill(1e9);
+    for (let s = 1; s < W; s += 2) { const w = words[tk[s >> 1][2]]; if (w && w.win) { lo[s] = w.win[0] * 50 - t0; hi_[s] = w.win[1] * 50 - t0 } }
+    const em = (t, s) => { const m = M[s], v = pp[m][(t0 + t) * CC[m] + K[s]]; return (v > floor ? v : floor) - (t < lo[s] || t > hi_[s] ? 25 : 0) };
+    let v = new Float64Array(W).fill(-1e9), u = new Float64Array(W); const bp = new Uint8Array(T * W);
+    v[0] = em(0, 0); v[1] = em(0, 1);
+    for (let t = 1; t < T; t++) {
+      const hi = Math.min(W, 2 * t + 2), row = t * W; u.fill(-1e9);
+      for (let s = Math.max(0, W - 2 * (T - t) - 1); s < hi; s++) {
+        let b = v[s], k = 0;
+        if (s && v[s - 1] > b) { b = v[s - 1]; k = 1 }
+        if (same[s] && v[s - 2] > b) { b = v[s - 2]; k = 2 }
+        u[s] = b + em(t, s); bp[row + s] = k;
+      }
+      [v, u] = [u, v];
+    }
+    for (let t = T - 1, s = v[W - 1] > v[W - 2] ? W - 1 : W - 2; t >= 0; t--) {
+      if (s & 1 && tk[s >> 1][2] >= 0) { const i = tk[s >> 1][2], o = out[i] || (out[i] = { s: 0, e: (t0 + t + 1) * 0.02, q: 0, n: 0 }); o.s = (t0 + t) * 0.02; o.q += em(t, s); o.n++ }
+      s -= bp[t * W + s];
+    }
+    return out.map(o => o && { s: o.s, e: o.e, q: o.q / o.n, n: o.n });
+  }
+
+  // Lyrics the singer's words were matched to: about when each lyric word is sung, judged by what was heard.
+  // Loud music can push the letter timing far off; these windows keep it near the right part of the song.
+  const bare = t => t.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, ''), FILL = /^(la|oh|ooh|na|yeah|hey|da|uh|ah|eh|โอ้|โอ|ฮู้|ลา|อา|เย)*$/;
+  function alike(a, b) {
+    if (a === b) return 1; const n = a.length, m = b.length; if (!n || !m || Math.min(n, m) / Math.max(n, m) < 0.5) return 0;
+    let p = new Uint8Array(m + 1); for (let i = 1; i <= n; i++) { const q = new Uint8Array(m + 1); for (let j = 1; j <= m; j++) q[j] = a[i - 1] === b[j - 1] ? p[j - 1] + 1 : Math.max(p[j], q[j - 1]); p = q }
+    return 2 * p[m] / (n + m);
+  }
+  function windows(ref, heard, slack = 4) {
+    const A = ref.map(w => bare(w.t)), B = heard.map(w => bare(w.t)), n = A.length, m = B.length, W = m + 1, D = new Float32Array((n + 1) * W), G = new Uint8Array((n + 1) * W), memo = new Map();
+    const sc = (a, b) => { const k = a + '|' + b; let v = memo.get(k); if (v === undefined) { const s = alike(a, b); v = s >= 0.7 ? s * Math.sqrt(Math.min(a.length, 7)) : -9; memo.set(k, v) } return v };
+    for (let i = 1; i <= n; i++) for (let j = 1; j <= m; j++) {
+      const s = sc(A[i - 1], B[j - 1]), d = s > 0 ? D[(i - 1) * W + j - 1] + s + (i > 1 && j > 1 && sc(A[i - 2], B[j - 2]) > 0 ? 0.6 : 0) : -9, u = D[(i - 1) * W + j], l = D[i * W + j - 1];
+      D[i * W + j] = Math.max(u, l, d); G[i * W + j] = u >= l && u >= d ? 0 : l >= d ? 1 : 2;
+    }
+    const M = []; for (let i = n, j = m; i && j;) { const g = G[i * W + j]; if (!g) i--; else if (g === 1) j--; else { i--; j--; if (heard[j].at) M.push([i, heard[j].at.s]) } }
+    M.reverse(); let low = -9;
+    for (const [i, t] of M) {
+      const near = M.filter(([a, u]) => a !== i && Math.abs(a - i) <= 6 && Math.abs(u - t - (a - i) * 0.4) < 5).length;
+      if (near >= 3 && !FILL.test(A[i]) && t + slack >= low) { ref[i].win = [t - slack, t + slack]; low = Math.max(low, t - slack) }
+    }
+  }
+
+  // ---- writing the lyrics down (Qwen3-ASR, run by llama.cpp in the browser) ----
+  const HF = 'https://huggingface.co/', EARS = {
+    fine: { mb: 1640, url: HF + 'mradermacher/Qwen3-ASR-1.7B-GGUF/resolve/main/Qwen3-ASR-1.7B.Q4_K_M.gguf', mm: HF + 'ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/main/mmproj-Qwen3-ASR-1.7B-Q8_0.gguf' },
+    fast: { mb: 700, url: HF + 'mradermacher/Qwen3-ASR-0.6B-GGUF/resolve/main/Qwen3-ASR-0.6B.Q4_K_M.gguf', mm: HF + 'ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/main/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf' }
+  };
+  const LANG = { th: 'Thai', en: 'English', ja: 'Japanese', ko: 'Korean', zh: 'Chinese', es: 'Spanish', fr: 'French', de: 'German', id: 'Indonesian', vi: 'Vietnamese' };
+  const NAME = Object.fromEntries(Object.entries(LANG).map(([k, v]) => [v, k]));
+  // cut the voice into 14-26 s pieces at the quietest moment
+  function cuts(x) {
+    const h = 1600, n = Math.floor(x.length / h), e = new Float32Array(n), f = new Float32Array(n);
+    for (let i = 0; i < n; i++) { let s = 0; for (let j = i * h; j < i * h + h; j++) s += x[j] * x[j]; e[i] = s / h }
+    for (let i = 0; i < n; i++) f[i] = ((e[i - 1] || 0) + e[i] + (e[i + 1] || 0)) / 3;
+    const out = []; let p = 0;
+    while (n - p > 260) { let k = p + 140; for (let i = k; i < p + 260; i++) if (f[i] < f[k]) k = i; out.push([p / 10, k / 10]); p = k }
+    out.push([p / 10, x.length / SR]);
+    return out.filter(([a, b]) => { let s = 0, c = 0; for (let i = Math.round(a * 10); i < Math.min(n, b * 10); i++) { s += e[i]; c++ } return c > 2 && Math.sqrt(s / c) > 0.003 });
+  }
+  // every 0.1 s: is somebody singing?
+  function voiced(x) {
+    const n = Math.floor(x.length / 1600), e = new Float32Array(n); for (let i = 0; i < n; i++) { let s = 0; for (let j = i * 1600; j < i * 1600 + 1600; j++) s += x[j] * x[j]; e[i] = Math.sqrt(s / 1600) }
+    const top = Float32Array.from(e).sort()[Math.floor(n * 0.9)] || 0; return Uint8Array.from(e, v => v > Math.max(0.004, top * 0.18) ? 1 : 0);
+  }
+  function wav(x) {
+    const b = new DataView(new ArrayBuffer(44 + x.length * 2)), s = (o, t) => { for (let i = 0; i < 4; i++) b.setUint8(o + i, t.charCodeAt(i)) };
+    s(0, 'RIFF'); b.setUint32(4, 36 + x.length * 2, true); s(8, 'WAVE'); s(12, 'fmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, SR, true); b.setUint32(28, SR * 2, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); s(36, 'data'); b.setUint32(40, x.length * 2, true);
+    for (let i = 0; i < x.length; i++) b.setInt16(44 + i * 2, Math.max(-1, Math.min(1, x[i])) * 32767, true);
+    return b.buffer;
+  }
+  let ear = null;
+  // the same few words over and over is the model stuck, not a chorus
+  const unstick = t => t.replace(/(.{2,40}?)\1{5,}/gu, '$1$1');
+  async function openEar(x, quality, say) {
+    const { Wllama } = await import(new URL('lib/wllama.js', document.baseURI).href), E = EARS[quality];
+    const make = async gpu => {
+      const w = new Wllama({ default: new URL('lib/wllama.wasm', document.baseURI).href }, { suppressNativeLog: true }); ear = w;
+      await w.loadModelFromUrl({ url: E.url, mmprojUrl: E.mm }, { n_ctx: 2048, n_threads: Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 2) - 1)), ...(gpu ? {} : { n_gpu_layers: 0 }), progressCallback: ({ loaded, total }) => say(`โหลดตัวแกะเนื้อ (ครั้งแรกครั้งเดียว ${(E.mb / 1000).toFixed(1)} GB)`, loaded / total) });
+      return w;
+    };
+    let gpu = !!(navigator.gpu && await navigator.gpu.requestAdapter().catch(() => null)), w; say('เปิดตัวแกะเนื้อ', 1);
+    const cpu = async () => { try { await ear.exit() } catch (_) { } gpu = false; return make(false) };
+    try { w = await make(gpu) } catch (e) { if (!gpu) throw e; w = await cpu() }
+    // seconds a..b of the voice -> what is sung. `lang` makes it write in that language; without it the model decides.
+    const once = async (a, b, lang) => {
+      const messages = [{ role: 'system', content: '' }, { role: 'user', content: [{ type: 'audio', data: wav(x.subarray(Math.round(a * SR), Math.round(b * SR))) }] }];
+      if (lang) messages.push({ role: 'assistant', content: `language ${LANG[lang]}<asr_text>` });
+      const r = await w.createChatCompletion({ messages, max_tokens: Math.min(260, 40 + Math.round((b - a) * 11)), temperature: 0 });
+      const raw = r.choices[0].message.content || '', m = /^\s*(?:language\s+([^<]*))?<asr_text>([\s\S]*)$/.exec(raw);
+      return { a, b, lang: lang || NAME[((m && m[1]) || '').split(',')[0].trim()] || '', text: unstick((m ? m[2] : raw).replace(/<[^>]*>/g, '').trim()) };
+    };
+    return async (a, b, lang) => { try { return await once(a, b, lang) } catch (e) { if (!gpu) throw e; w = await cpu(); return once(a, b, lang) } };
+  }
+
+  // words with times -> subtitle lines, broken where the singer breathes
+  const width = t => Array.from(t).filter(c => !/\p{M}/u.test(c)).reduce((n, c) => n + (/[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u.test(c) ? 2 : 1), 0);
+  const joinW = ws => ws.map((w, i) => (i && w.sp ? ' ' : '') + w.t).join('');
+  function breakUp(ws) {
+    const n = ws.length, best = new Float64Array(n + 1).fill(1e9), from = new Int32Array(n + 1); best[0] = 0;
+    const end = i => { const a = ws[i - 1], b = ws[i]; if (!b) return 0; const g = Math.max(0, b.s - a.e); return -Math.min(g, 1.5) * 9 - (/[,.!?;:、。，！？…]$/.test(a.t) ? 4 : 0) - (b.sp && WORDLESS.test(a.t) && WORDLESS.test(b.t) ? 4 : 0) - (/^\p{Lu}\p{Ll}/u.test(b.t) ? 1.5 : 0) - (b.piece !== a.piece ? 1 : 0) };
+    for (let j = 1; j <= n; j++) for (let i = j - 1; i >= 0 && j - i <= 40; i--) {
+      const L = width(joinW(ws.slice(i, j))), d = ws[j - 1].e - ws[i].s; if ((L > 44 || d > 9) && j - i > 1) break;
+      let gap = 0; for (let k = i + 1; k < j; k++) gap = Math.max(gap, ws[k].s - ws[k - 1].e);
+      const c = best[i] + 3 + (L < 10 ? (10 - L) * 0.7 : 0) + (L > 32 ? (L - 32) * 0.5 : 0) + (gap > 2 ? 30 : 0) + end(j);
+      if (c < best[j]) { best[j] = c; from[j] = i }
+    }
+    const out = []; for (let j = n; j > 0; j = from[j]) out.unshift(ws.slice(from[j], j)); return out;
+  }
+
+  let pool = [], runId = 0;
+  function stop() { runId++; pool.forEach(w => w.end()); pool = []; if (ear) { const e = ear; ear = null; e.exit().catch(() => { }) } }
+  const mean = (a, f) => a.length ? a.reduce((s, x) => s + f(x), 0) / a.length : 0;
+
+  // lines: lyric lines, or [] to have them written down. langs: [] = find out by listening.
+  async function run(file, lines, { langs = [], quality = 'fine' } = {}, report) {
+    stop(); const me = runId, say = (t, p) => { if (me !== runId) throw new Error('stopped'); report(t, p) };
+    const cores = navigator.hardwareConcurrency || 2, mem = navigator.deviceMemory || 4, n = mem >= 8 && cores >= 8 ? 3 : mem >= 8 && cores >= 4 ? 2 : 1;
+    try {
+      say('อ่านไฟล์เพลง', 0);
+      const ac = new OfflineAudioContext(2, 1, 44100), buf = await ac.decodeAudioData(await file.arrayBuffer());
+      const L0 = buf.getChannelData(0), R0 = buf.numberOfChannels > 1 ? buf.getChannelData(1) : L0, len = buf.length;
+      pool = Array.from({ length: n }, spawn);
+      const LT = await Promise.all(['thai', 'world'].map(async k => (await fetch(`m/letters-${k}.json`)).json()));
+      const vm = await model('split', p => say('โหลดตัวแยกเสียงร้อง', p));
+      await Promise.all(pool.map(w => w.call({ op: 'load', name: 'vocal', model: vm.slice().buffer })));
+
+      const jobs = []; for (let p = 0; p < len; p += STEP) jobs.push(p);
+      const vL = new Float32Array(len), vR = new Float32Array(len), wt = new Float32Array(len);
+      const fade = Float32Array.from({ length: SEP }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * (i + 1) / (SEP + 1)) + 1e-3);
+      await each(pool, jobs, async (w, p) => {
+        const l = new Float32Array(SEP), r = new Float32Array(SEP); l.set(L0.subarray(p, p + SEP)); r.set(R0.subarray(p, p + SEP));
+        const o = await w.call({ op: 'separate', l, r }, [l.buffer, r.buffer]);
+        for (let i = 0; i < SEP && p + i < len; i++) { vL[p + i] += o.l[i] * fade[i]; vR[p + i] += o.r[i] * fade[i]; wt[p + i] += fade[i] }
+      }, p => say('แยกเสียงร้องออกจากดนตรี', p));
+      await Promise.all(pool.map(w => w.call({ op: 'free' })));
+      const oc = new OfflineAudioContext(1, Math.ceil(len / 44100 * SR), SR), vb = oc.createBuffer(1, len, 44100), mono = vb.getChannelData(0);
+      for (let i = 0; i < len; i++) mono[i] = (vL[i] + vR[i]) / 2 / Math.max(wt[i], 1e-6);
+      const src = oc.createBufferSource(); src.buffer = vb; src.connect(oc.destination); src.start();
+      const x = (await oc.startRendering()).getChannelData(0), T = Math.floor(x.length / 320);
+
+      const free = !lines.length, given = free ? [] : lines.map(split); given.forEach(w => letters(w, LT));
+
+      // one letter model per alphabet, loaded only when some words need it
+      const P = [null, null], wins = []; for (let p = 0; p < x.length; p += 20 * SR) wins.push(p);
+      const SCRIPTS = ['Latin', 'Cyrillic', 'Greek', 'Hiragana', 'Katakana', 'Han', 'Hangul', 'Arabic', 'Hebrew', 'Devanagari', 'Lao', 'Khmer', 'Myanmar'].map(s => new RegExp(`\\p{Script=${s}}`, 'u'));
+      let inUse = '';
+      async function hear(m, need) {
+        const used = [...new Set([...(P[m] ? Object.keys(P[m].at) : []), ...need])], A = LT[m], nothing = m ? 0 : A._nothing, space = A[' ']; let rivals;
+        if (m) { const plain = used.every(c => /[a-z']/.test(c)), sc = SCRIPTS.filter(r => used.some(c => r.test(c))); rivals = Object.keys(A).filter(c => c === "'" || used.includes(c) || (plain ? /^[a-z]$/.test(c) : sc.some(r => r.test(c)))) }
+        else rivals = Object.keys(A).filter(c => c.length === 1 && c !== ' ');
+        const keep = rivals.length < 400 ? rivals : used, norm = [...new Set([nothing, space, ...rivals.map(c => A[c])])];
+        const cols = [nothing, space, ...keep.map(c => A[c])], C = cols.length, p = new Float32Array(T * C).fill(-20), at = Object.fromEntries(keep.map((c, i) => [c, i + 2]));
+        for (let t = 0; t < T; t++) p[t * C] = 0;
+        const name = m ? 'world' : 'thai';
+        if (inUse !== name) { const am = await model(name, q => say(m ? 'โหลดตัวจับเวลาภาษาอื่น (ครั้งแรกครั้งเดียว 231 MB)' : 'โหลดตัวจับเวลาภาษาไทย (ครั้งแรกครั้งเดียว 218 MB)', q)); for (const w of pool) await w.call({ op: 'load', name: 'align', model: am.slice().buffer }); inUse = name }
+        await each(pool, wins, async (w, s) => {
+          const a = Math.max(0, s - 2 * SR), b = Math.min(x.length, s + 22 * SR), c = new Float32Array(Math.max(b - a, 4000)); c.set(x.subarray(a, b));
+          const o = (await w.call({ op: 'letters', x: c, cols, norm }, [c.buffer])).p, off = (s - a) / 320, t0 = s / 320;
+          for (let t = 0; t < 1000 && t0 + t < T && (off + t + 1) * C <= o.length; t++) p.set(o.subarray((off + t) * C, (off + t + 1) * C), (t0 + t) * C);
+        }, q => say('ฟังเสียงร้องแล้วจับเวลา', q));
+        P[m] = { p, C, at };
+      }
+      const ready = async list => { for (const m of [0, 1]) { const need = new Set(list.flat().flatMap(w => w.k.filter(k => k[0] === m).map(k => k[1]))); if ([...need].some(c => !P[m] || !(c in P[m].at))) await hear(m, need) } };
+      const clear = ws => { let q = 0, n = 0; for (const w of ws) { q += (w.at ? w.at.q : -9) * w.k.length; n += w.k.length } return n ? q / n : -9 };
+      // put each try's words on the voice, and say how well they fit what is heard there
+      const fit = async tries => {
+        for (const h of tries) { h.w = split(h.text); letters(h.w, LT) }
+        await ready(tries.map(h => h.w));
+        for (const h of tries) { const A = lay(P, h.w, Math.max(0, Math.round((h.a - 0.3) * 50)), Math.min(T, Math.round((h.b + 0.3) * 50))); h.w.forEach((w, i) => w.at = A[i]); h.q = clear(h.w) }
+      };
+
+      let heard = [];
+      try {
+        const ask = await openEar(x, quality, say), C = cuts(x), one = langs.length === 1 ? langs[0] : null, real = h => /\p{L}/u.test(h.text); let i = 0;
+        for (const [a, b] of C) { say('แกะเนื้อเพลงจากเสียงร้อง', i++ / C.length); const h = await ask(a, b, one); if (real(h)) heard.push(h) }
+        await fit(heard);
+        const sum = {}; for (const h of heard) sum[h.lang] = (sum[h.lang] || 0) + width(h.text) * (h.q > -3 ? 1 : 0.2);
+        const allowed = l => !langs.length || langs.includes(l), main = Object.keys(sum).filter(l => l && allowed(l)).sort((a, b) => sum[b] - sum[a])[0] || langs[0];
+        // heard in a language the song is not in, or nothing like what is sung: try the song's own language(s) and keep what fits best
+        if (!one && main) for (let k = 0; k < heard.length; k++) {
+          const h = heard[k]; if (allowed(h.lang) && (h.lang === main || h.q > -2)) continue;
+          say('ฟังซ้ำท่อนที่ไม่แน่ใจเรื่องภาษา', k / heard.length);
+          const more = []; for (const l of new Set([main, ...langs])) if (l !== h.lang) { const g = await ask(h.a, h.b, l); if (real(g)) more.push(g) }
+          await fit(more); heard[k] = [h, ...more].reduce((a, b) => b.q + (allowed(b.lang) ? 0.3 : 0) > a.q + (allowed(a.lang) ? 0.3 : 0) ? b : a);
+        }
+        // singing that got no words, such as the other language of a mixed song: listen to just that part again
+        const loud = voiced(x), busy = new Uint8Array(loud.length);
+        for (const h of heard) for (const w of h.w) if (w.at && w.at.q > -7) for (let t = Math.floor(w.at.s * 10) - 2; t < w.at.e * 10 + 3; t++) busy[t] = 1;
+        const holes = []; for (let t = 0, a = -1, last = -1; t <= loud.length; t++) {
+          if (t < loud.length && loud[t] && !busy[t]) { if (a < 0) a = t; last = t }
+          else if (a >= 0 && (t === loud.length || busy[t] || t - last > 12)) { if (last - a >= 12) for (let p = a; p <= last; p += 200) holes.push([Math.max(0, p / 10 - 0.2), Math.min(loud.length, Math.min(last + 1, p + 200)) / 10 + 0.2]); a = -1 }
+        }
+        const extra = []; for (let k = 0; k < holes.length; k++) {
+          say('ฟังท่อนที่ยังไม่มีคำ', k / holes.length); const [a, b] = holes[k], h = await ask(a, b, one), g = [h];
+          if (!one && langs.length && !allowed(h.lang)) { g.length = 0; for (const l of langs) g.push(await ask(a, b, l)) }
+          extra.push(g.filter(real));
+        }
+        await fit(extra.flat());
+        for (const g of extra) if (g.length) { const h = g.reduce((a, b) => b.q > a.q ? b : a); if (h.q > AutoSync.sure) { h.extra = true; heard.push(h) } }
+        await ear.exit(); ear = null;
+      } catch (e) { if (free || me !== runId) throw e; console.log('no second opinion', e); heard = [] }
+      if (free && !heard.length) throw new Error('ไม่ได้ยินเสียงร้องในเพลงนี้');
+      await ready(given);
+      say('วางเนื้อลงบนเพลง', 1);
+
+      let out, spans; const ws = [];
+      heard.sort((a, b) => a.a - b.a).forEach((h, k) => h.w.forEach((w, i) => {
+        w.piece = k; if (!i) w.sp = true;
+        if (w.at) { w.s = w.at.s; w.e = Math.max(w.at.e, w.s + 0.05); w.o = ws.length; ws.push(w) } else if (ws.length && !w.k.length && ws[ws.length - 1].piece === k) ws[ws.length - 1].t += (w.sp ? ' ' : '') + w.t;
+      }));
+      ws.sort((a, b) => a.s - b.s || a.o - b.o);
+      if (free) {
+        if (!ws.length) throw new Error('ไม่ได้ยินเสียงร้องในเพลงนี้');
+        const L = breakUp(ws); out = L.map(l => joinW(l).replace(/[,、，]$/, '').trim());
+        spans = L.map(l => ({ s: l[0].s, e: l[l.length - 1].e, low: mean(l, w => w.at.q) < AutoSync.doubt }));
+      } else {
+        const flat = given.flatMap(l => l.map((w, i) => (w.br = i === 0, w))); windows(flat, ws); const A = lay(P, flat, 0, T);
+        if (!A.some(Boolean)) throw new Error('เนื้อยาวเกินความยาวเพลง หรือไม่มีตัวอักษรที่อ่านได้');
+        flat.forEach((w, j) => w.at = A[j]); out = lines;
+        spans = given.map(l => {
+          const g = l.filter(w => w.at); if (!g.length) return null;
+          const s = g[0].at.s, f = Math.round(s * 50), h = lay(P, g.slice(0, 2).map(w => ({ ...w, k: w.k.slice(0, 5) })), f, Math.min(T, f + 60)).find(Boolean);
+          return { s, e: g[g.length - 1].at.e, low: -clear(l) - (h ? h.q : -9) / 2 > 4.8 };
+        });
+        for (let i = 0; i < spans.length;) {  // lines with nothing to listen for share the gap they sit in
+          if (spans[i]) { i++; continue }
+          let j = i; while (j < spans.length && !spans[j]) j++;
+          const lo = i ? spans[i - 1].e : 0, hi = j < spans.length ? spans[j].s : buf.duration, d = Math.min(4, Math.max(0.3, (hi - lo) / (j - i)));
+          for (let k = i; k < j; k++) spans[k] = { s: lo + d * (k - i), e: lo + d * (k - i + 1), low: true };
+          i = j;
+        }
+      }
+      return { lines: out, spans, duration: buf.duration, heard: heard.map(({ a, b, lang, text, q, extra }) => ({ a, b, lang, text, q, extra })) };
+    } finally { if (me === runId) stop() }
+  }
+  return { run, stop, LANG, EARS, doubt: -3, sure: -3.2 };
+})();
