@@ -318,7 +318,7 @@ const AutoSync = (() => {
   async function thaiWay(given, L) {
     if (!SAY) { const r = await fetch('m/say-en.txt'); if (!r.ok) throw new Error('HTTP ' + r.status); SAY = new Map((await r.text()).split('\n').map(l => l.split(' '))) }
     const say = w => { if (SAY.has(w)) return SAY.get(w); for (let k = w.length - 1; k > 0; k--) if (SAY.has(w.slice(0, k)) && SAY.has(w.slice(k))) return SAY.get(w.slice(0, k)) + SAY.get(w.slice(k)); return Array.from(w, c => ROUGH[c] || '').join('') };
-    for (const l of given) { let prev = ''; for (const w of l) { const t = w.t === 'ๆ' ? prev : w.t; prev = t; w.k = Array.from(t.toLowerCase().replace(/['’]/g, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').replace(/[a-z]+/g, say)).filter(c => c !== ' ' && c !== 'ๆ' && c in L).map(c => [0, c]) } }
+    for (const l of given) { let prev = ''; for (const w of l) { const t = w.t === 'ๆ' ? prev : w.t; prev = t; w.k = Array.from(t.replace(/เเ/g, 'แ').replace(/ํา/g, 'ำ').toLowerCase().replace(/['’]/g, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').replace(/[a-z]+/g, say)).filter(c => c !== ' ' && c !== 'ๆ' && c in L).map(c => [0, c]) } }
   }
   const warp = (x, f) => { if (f === 1) return x; const n = Math.floor((x.length - 1) / f), y = new Float32Array(n); for (let i = 0; i < n; i++) { const p = i * f, k = Math.floor(p); y[i] = x[k] + (x[k + 1] - x[k]) * (p - k) } return y };
 
@@ -516,5 +516,5 @@ const AutoSync = (() => {
       return { lines: out, lost, deaf, odd, spans, duration: buf.duration, words: ws.map(({ t, sp, s, e, piece, at }) => ({ t, sp, s, e, piece, q: at.q })), heard: heard.map(({ a, b, lang, text, q, extra }) => ({ a, b, lang, text, q, extra })) };
     } finally { if (me === runId) stop() }
   }
-  return { run, stop, have, LANG, EARS, patience: 25e3, wrong: 4, doubt: -6.5, sure: -3.5, _: { split, letters, lay, windows, sung, timed, pasted, echo, bare, alike } };
+  return { run, stop, have, LANG, EARS, patience: 25e3, wrong: 4, doubt: -6.5, sure: -3.5, _: { split, letters, lay, windows, sung, timed, pasted, echo, bare, alike, thaiWay } };
 })();
