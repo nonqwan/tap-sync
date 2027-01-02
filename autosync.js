@@ -502,13 +502,15 @@ const AutoSync = (() => {
         const again = thai ? [...each4.map(p => [[{ ...P[0], p }, null], {}]), [P, { floor: -5.5 }], [P, { gain: 3.5 }], [P, { gain: 5.5, floor: -9 }]] : [{ floor: -6 }, { floor: -10 }, { gain: 4 }, { gain: 6 }, { hint: 0 }, { hint: 30 }].map(o => [P, o]);
         for (const r of first) r.votes = 0;
         for (let i = 0; i < again.length; i++) { say('place', (i + 1) / (again.length + 1)); await new Promise(r => setTimeout(r)); const R = timed(sung(again[i][0], L, T, { ...how, ...again[i][1] })); for (const r of first) if (R.some(y => y.l === r.l && Math.abs(y.s - r.s) < 0.4)) r.votes++ }
-        each4 = []; odd = first.length > 3 && first.reduce((n, r) => n + r.votes, 0) < first.length * again.length * 0.5;
+        each4 = [];
         const rows = echo(first, kept.pairs, r => bare(lines[r.l]));
         if (!rows.length) throw new Error('ไม่ได้ยินเนื้อที่วางในเพลงนี้เลย เช็กว่าเป็นเนื้อของเพลงนี้ หรือลบเนื้อออกแล้วให้ระบบแกะเอง');
         // at least half of a line's words were also heard at that very time: no reason to doubt it
         const backed = r => { const g = given[r.l], s = r.w[0].s, e = r.w[r.w.length - 1].e, near = ws.filter(w => w.s > s - 0.6 && w.s < e + 0.6); let m = 0; g.forEach((w, i) => { if (r.at[i] && near.some(h => alike(bare(h.t), bare(w.t)) >= 0.8 && Math.abs(h.s - r.at[i].s) < 0.6)) m++ }); return m >= g.length / 2 };
         out = rows.map(r => lines[r.l]);
         spans = rows.map(r => ({ s: r.s, e: r.e, q: r.q, votes: r.votes, low: !(ws.length && backed(r)) && (r.votes <= (thai ? 3 : 4) || r.e - r.s < 0.3) }));
+        // most lines land somewhere else each time, and the song itself does not back them up: probably another song's lyrics
+        odd = first.length > 3 && first.reduce((n, r) => n + r.votes, 0) < first.length * again.length * 0.5 && spans.filter(s => s.low).length >= spans.length * 0.3;
         lost = lines.filter((l, i) => L[i].length && !rows.some(r => r.l === i));
       }
       return { lines: out, lost, deaf, odd, spans, duration: buf.duration, words: ws.map(({ t, sp, s, e, piece, at }) => ({ t, sp, s, e, piece, q: at.q })), heard: heard.map(({ a, b, lang, text, q, extra }) => ({ a, b, lang, text, q, extra })) };
