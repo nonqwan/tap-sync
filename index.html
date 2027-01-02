@@ -304,7 +304,7 @@ function stopRun(){if(busy){runNo++;busy=false;AutoSync.stop()}}
 const MB=b=>b>=1e9?(b/1e9).toFixed(1)+' GB':Math.round(b/1e6)+' MB',mins=t=>{t=Math.max(0,Math.round(t/1e3));return Math.floor(t/60)+':'+String(t%60).padStart(2,'0')};
 // One number for the whole job, from the first byte to the finished subtitles. It is time: how much of the wait is behind you.
 // Every moment the page works out how long is left and moves the line just fast enough to arrive then, so it never goes back or starts over.
-const PACE={split:.45,words:1.3,again:.15,time:.32,time4:1.3},BASE=39.4e6,SIZES={thai:218.4e6,world:231.3e6};
+const PACE={split:.45,words:1.3,again:.15,time:.32,time4:1.3},BASE=39.4e6,SIZES={thai:218.4e6,world:231.3e6,english:175.2e6};
 const PLAN=[['get','โหลดตัวฟังเพลง เก็บไว้ในเครื่อง'],['split','แยกเสียงร้องออกจากดนตรี'],['words','ฟังแล้วแกะเนื้อ'],['time','จับเวลาทุกบรรทัด'],['place','วางซับลงเพลง']];
 let W=null,beat=null;
 const learned=()=>{try{return JSON.parse(localStorage.getItem('tapsync-pace'))||{}}catch(e){return{}}},phase=k=>({read:'read',split:'split',words:'words',again:'again',time:'time',place:'place'})[k];
@@ -350,7 +350,7 @@ function left(now){
   if(P.split)t+=step('split',W.pace.split)+(W.done.has('split')?0:3e3);
   if(P.ear){t=Math.max(t,0)+miss(['ear'])+step('words',W.pace['words-'+W.q]||W.pace.words)+(W.done.has('words')?0:6e3);rest+=miss(['ear'])}
   t=Math.max(t,rest);
-  const passes=P.thai?1:Math.max(1,P.need.length),pace=P.thai?W.pace.time4:W.pace.time,over=W.ph==='place'||W.ph==='again';
+  const passes=P.thai?1:Math.max(1,P.need.length)+(P.given?1:0),pace=P.thai?W.pace.time4:W.pace.time,over=W.ph==='place'||W.ph==='again';
   if(!over){const now_=W.ph==='time',todo=Math.max(now_?1:0,passes-W.passes);t+=now_?(()=>{W.done.delete('time');return step('time',pace)})()+(todo-1)*D*pace:todo*D*pace;if(!W.passes)t+=3e3}
   if(P.ear&&W.ph!=='place')t+=step('again',Math.max(W.pace.again,P.unknown?.45:0));
   return t+800;
@@ -557,7 +557,7 @@ $('langs').innerHTML=Object.entries({th:'ไทย',en:'อังกฤษ',ja:'
 $('art').innerHTML=Array.from({length:44},(_,i)=>{const v=18+70*Math.abs(Math.sin(i*.37)*Math.cos(i*.13+.6))+12*Math.abs(Math.sin(i*2.3));return `<i${i>27?' class="q"':''} style="height:${Math.min(100,v).toFixed(0)}%"></i>`}).join('');
 if(phone)$('dropS').textContent='ให้ระบบทำซับเองต้องเปิดในคอม บนมือถือวางเนื้อ เลือกเพลง แล้วแตะเวลาเองได้';
 (async()=>{const g=navigator.gpu&&await navigator.gpu.requestAdapter().catch(()=>null);if(!g&&(navigator.hardwareConcurrency||2)<8||(navigator.deviceMemory||8)<8)$('qual').value='fast'})();
-const cost=async()=>{if(phone)return;const q=$('qual').value,h=await AutoSync.have();let b=(h.split?0:39.4e6)+(h.thai?0:218.4e6)+(h.world?0:231.3e6);try{if(!localStorage.getItem('tapsync-ear-'+q))b+=AutoSync.EARS[q].mb*1e6}catch(e){}$('first').hidden=!b;$('first').textContent=`ครั้งแรกต้องโหลดตัวฟังเพลงรวมราว ${MB(b)} เก็บไว้ในเครื่อง ครั้งหน้าไม่ต้องโหลดอีก`};
+const cost=async()=>{if(phone)return;const q=$('qual').value,h=await AutoSync.have();let b=(h.split?0:39.4e6)+(h.thai?0:218.4e6)+(h.world?0:231.3e6)+(h.english?0:175.2e6);try{if(!localStorage.getItem('tapsync-ear-'+q))b+=AutoSync.EARS[q].mb*1e6}catch(e){}$('first').hidden=!b;$('first').textContent=`ครั้งแรกต้องโหลดตัวฟังเพลงรวมราว ${MB(b)} เก็บไว้ในเครื่อง ครั้งหน้าไม่ต้องโหลดอีก`};
 $('qual').addEventListener('change',cost);setTimeout(cost,600);
 try{const d=JSON.parse(localStorage.getItem('tapsync3')||'null');if(d&&d.l){lines=d.l.split('\n');cues=lines.map((_,i)=>(d.c||[])[i]||null);if(d.o!=null)$('off').value=d.o;syncedWith=d.f||'';auto=!!d.a;if(!cues.some(Boolean)){lyr.value=d.l;lines=[];cues=[]}}}catch(e){}
 show(cues.some(Boolean)?'done':'start');

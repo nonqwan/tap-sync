@@ -1,14 +1,14 @@
 // Song in, timed lines out. With lyrics it only times them; without, it first writes the lyrics down. The song never leaves this computer.
 const AutoSync = (() => {
   const SR = 16000, SEP = 1024 * 255, STEP = Math.floor(SEP * 0.9);
-  const PARTS = { split: 1, thai: 8, world: 8 };
+  const PARTS = { split: 1, thai: 8, world: 8, english: 6 };
   const cache = {
     open: () => new Promise((ok, no) => { const r = indexedDB.open('tapsync-models', 1); r.onupgradeneeded = () => r.result.createObjectStore('m'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) }),
     async get(k) { try { const db = await this.open(); return await new Promise((ok, no) => { const r = db.transaction('m').objectStore('m').get(k); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) }) } catch (e) { return null } },
     async size(k) { const b = await this.get(k); return b ? b.byteLength : 0 },
     async put(k, v) { try { const db = await this.open(); await new Promise((ok, no) => { const t = db.transaction('m', 'readwrite'); t.objectStore('m').put(v, k); t.oncomplete = ok; t.onerror = t.onabort = () => no(t.error) }); return true } catch (e) { return false } }
   };
-  const SIZE = { split: 27580606, thai: 218365523, world: 231333866, engine: 11815498 };
+  const SIZE = { split: 27580606, thai: 218365523, world: 231333866, english: 175174095, engine: 11815498 };
   // one file, counted byte by byte. Twenty-five seconds without a byte means the line is dead: drop it and ask again.
   async function pull(path, got) {
     for (let go = 0; ; go++) {
@@ -327,6 +327,10 @@ const AutoSync = (() => {
   const mean = (a, f) => a.length ? a.reduce((s, x) => s + f(x), 0) / a.length : 0;
 
   // lines: lyric lines, or [] to have them written down. langs: [] = find out by listening.
+  // small words that fill every English song and hardly any other
+  const EN = new Set("the and you i'm i my me it's to of in is that your don't we all with for be this just like but on when what know got so never oh yeah".split(' '));
+  const inEnglish = lines => { const w = lines.join(' ').toLowerCase().replace(/’/g, "'").match(/[\p{L}']+/gu) || []; return w.filter(x => EN.has(x)).length > w.length * 0.12 };
+
   async function run(file, lines, { langs = [], quality = 'fine' } = {}, report) {
     stop(); const me = runId, say = (step, p, more) => { if (me !== runId) throw new Error('stopped'); report(step, p, more || {}) };
     const bytes = step => (got, of, again) => say(step, got / of, { got, of, again });
@@ -343,8 +347,9 @@ const AutoSync = (() => {
       }
       const LT = await Promise.all(['thai', 'world'].map(async k => (await fetch(`m/letters-${k}.json`)).json()));
       const thai = lines.length > 0 && lines.some(l => isThai(l.trim()[0] || '') || /[\u0e00-\u0e7f]/.test(l)), latinOnly = lines.length && !thai;
-      const need = thai ? ['thai'] : latinOnly ? ['world'] : !langs.length ? ['thai', 'world'] : [...(langs.includes('th') ? ['thai'] : []), ...(langs.some(l => l !== 'th') ? ['world'] : [])];
-      say('plan', 0, { seconds: buf.duration, thai, need, ear: !thai, unknown: !lines.length && !langs.length, split: !kept || kept.file !== file });
+      const english = latinOnly && inEnglish(lines);
+      const need = thai ? ['thai'] : latinOnly ? (english ? ['world', 'english'] : ['world']) : !langs.length ? ['thai', 'world'] : [...(langs.includes('th') ? ['thai'] : []), ...(langs.some(l => l !== 'th') ? ['world'] : [])];
+      say('plan', 0, { seconds: buf.duration, thai, need, ear: !thai, unknown: !lines.length && !langs.length, given: lines.length > 0, split: !kept || kept.file !== file });
       const bg = (name, got, of, again) => { if (me === runId) report('ahead', 0, { name, got, of, again }) };
       const fetchRest = async () => { for (const k of need) { early(k, bg); try { await ahead[k].end } catch (e) { } } };
       if (!kept || kept.file !== file) {
@@ -395,7 +400,30 @@ const AutoSync = (() => {
           const o = (await w.call({ op: 'letters', x: c, cols, norm }, [c.buffer])).p, off = (s - a) / 320, t0 = s / 320;
           for (let t = 0; t < (end - s) / 320 && t0 + t < T && (off + t + 1) * C <= o.length; t++) p.set(o.subarray((off + t) * C, (off + t + 1) * C), (t0 + t) * C);
         }, q => say('time', q));
-        P[m] = { p, C, at };
+        P[m] = { p, C, at, cols, norm };
+      }
+      // listen to the whole song once more with the model that is loaded, straight into columns of its own
+      async function again1(y, cols, norm) {
+        const C = cols.length, p = new Float32Array(T * C).fill(-20); for (let t = 0; t < T; t++) p[t * C] = 0;
+        return [wins.map(v => [y, p, ...v]), p, C, async (w, [y, p, a, b, s, end]) => {
+          const c = new Float32Array(Math.max(b - a, 4000)); c.set(y.subarray(a, b));
+          const o = (await w.call({ op: 'letters', x: c, cols: cols.map(c => c < 0 ? 0 : c), norm }, [c.buffer])).p, off = (s - a) / 320, t0 = s / 320;
+          for (let t = 0; t < (end - s) / 320 && t0 + t < T && (off + t + 1) * C <= o.length; t++) for (let c = 0; c < C; c++) p[(t0 + t) * C + c] = cols[c] < 0 ? -20 : o[(off + t) * C + c];
+        }];
+      }
+      // Lyrics in hand: hear the voice with a little of the music left in as well (cutting the music out takes words with it), and English with ears trained on English only.
+      // The model of all languages often hears nothing at all in English rap. What every ear heard is averaged.
+      async function hearMore() {
+        const W = P[1]; if (!W) return []; const heard = [W.p];
+        if (inUse !== 'world') { const am = await model('world', bytes('get-world')); say('time', 0, { opening: true }); for (const w of pool) await w.call({ op: 'load', name: 'align', model: am.slice().buffer }); inUse = 'world' }
+        { say('time', 0); const [jobs, p, , fn] = await again1(xm, W.cols, W.norm); await each(pool, jobs, fn, q => say('time', q)); heard.push(p) }
+        if (english) {
+          const A = await (await fetch('m/letters-english.json')).json(), am = await model('english', bytes('get-english')); say('time', 0, { opening: true }); for (const w of pool) await w.call({ op: 'load', name: 'align', model: am.slice().buffer }); inUse = 'english';
+          const cols = [A._nothing, A[' ']]; for (const [c, i] of Object.entries(W.at)) cols[i] = c in A ? A[c] : -1; const norm = Array.from({ length: A._all }, (_, i) => i);
+          const a = await again1(x, cols, norm), b = await again1(xm, cols, norm); await each(pool, [...a[0], ...b[0]], a[3], q => say('time', q)); heard.push(a[1], b[1]);
+        }
+        const p = new Float32Array(W.p.length); for (let i = 0; i < p.length; i++) { let t = english ? 0 : Math.exp(W.p[i]); for (const h of heard) t += Math.exp(h[i]); p[i] = Math.log(t / (heard.length + (english ? 0 : 1)) + 1e-12) }
+        P[1] = { ...W, p }; return heard;
       }
       const ready = async list => { for (const m of [0, 1]) { const need = new Set(list.flat().flatMap(w => w.k.filter(k => k[0] === m).map(k => k[1]))); if ([...need].some(c => !P[m] || !(c in P[m].at))) await hear(m, need) } };
       // the same voice heard four ways: bare and with some music, at full speed and slowed down. Averaged, they agree on what is sung far more often than any one of them.
@@ -480,7 +508,7 @@ const AutoSync = (() => {
         if (ear) { await ear.exit(); ear = null }
       } catch (e) { if (free || me !== runId) throw e; console.log('no second opinion', e); heard = []; deaf = true; if (ear) { const w = ear; ear = null; w.exit().catch(() => { }) } }
       if (free && !heard.length) throw new Error('ไม่ได้ยินเสียงร้องในเพลงนี้');
-      if (!thai) await ready(given);
+      let ears = []; if (!thai) { await ready(given); if (!free) ears = await hearMore() }
       if (AutoSync.peek) AutoSync.peek({ x, xm, P, T, heard, phr, given });
       say('place', 0);
 
@@ -497,9 +525,9 @@ const AutoSync = (() => {
       } else {
         const L = given.map(l => l.flatMap((w, i) => w.k.map(([m, c]) => [m, P[m].at[c], i])));
         kept.pairs = kept.pairs || pasted(x);
-        const how = thai ? { gain: 4.5, floor: -7 } : { gain: 5, floor: -8, hint: 15, heard: ws, words: given }, first = timed(sung(P, L, T, how));
+        const how = thai ? { gain: 4.5, floor: -7 } : { gain: english ? 4.5 : 5, floor: -8, hint: 15, heard: ws, words: given }, first = timed(sung(P, L, T, how));
         // place the lyrics again on each way of listening, and with stricter and looser rules. A line that lands elsewhere each time is a guess.
-        const again = thai ? [...each4.map(p => [[{ ...P[0], p }, null], {}]), [P, { floor: -5.5 }], [P, { gain: 3.5 }], [P, { gain: 5.5, floor: -9 }]] : [{ floor: -6 }, { floor: -10 }, { gain: 4 }, { gain: 6 }, { hint: 0 }, { hint: 30 }].map(o => [P, o]);
+        const again = thai ? [...each4.map(p => [[{ ...P[0], p }, null], {}]), [P, { floor: -5.5 }], [P, { gain: 3.5 }], [P, { gain: 5.5, floor: -9 }]] : [...[{ floor: -6 }, { floor: -10 }, { gain: 4 }, { gain: 6 }, { hint: 0 }, { hint: 30 }].map(o => [P, o]), ...ears.map(p => [[P[0], { ...P[1], p }], {}])];
         for (const r of first) r.votes = 0;
         for (let i = 0; i < again.length; i++) { say('place', (i + 1) / (again.length + 1)); await new Promise(r => setTimeout(r)); const R = timed(sung(again[i][0], L, T, { ...how, ...again[i][1] })); for (const r of first) if (R.some(y => y.l === r.l && Math.abs(y.s - r.s) < 0.4)) r.votes++ }
         each4 = [];
@@ -508,7 +536,7 @@ const AutoSync = (() => {
         // at least half of a line's words were also heard at that very time: no reason to doubt it
         const backed = r => { const g = given[r.l], s = r.w[0].s, e = r.w[r.w.length - 1].e, near = ws.filter(w => w.s > s - 0.6 && w.s < e + 0.6); let m = 0; g.forEach((w, i) => { if (r.at[i] && near.some(h => alike(bare(h.t), bare(w.t)) >= 0.8 && Math.abs(h.s - r.at[i].s) < 0.6)) m++ }); return m >= g.length / 2 };
         out = rows.map(r => lines[r.l]);
-        spans = rows.map(r => ({ s: r.s, e: r.e, q: r.q, votes: r.votes, low: !(ws.length && backed(r)) && (r.votes <= (thai ? 3 : 4) || r.e - r.s < 0.3) }));
+        spans = rows.map(r => ({ s: r.s, e: r.e, q: r.q, votes: r.votes, low: !(ws.length && backed(r)) && (r.votes <= (thai ? 3 : again.length * 2 / 3) || r.e - r.s < 0.3) }));
         // most lines land somewhere else each time, and the song itself does not back them up: probably another song's lyrics
         odd = first.length > 3 && first.reduce((n, r) => n + r.votes, 0) < first.length * again.length * 0.5 && spans.filter(s => s.low).length >= spans.length * 0.3;
         lost = lines.filter((l, i) => L[i].length && !rows.some(r => r.l === i));
@@ -516,5 +544,5 @@ const AutoSync = (() => {
       return { lines: out, lost, deaf, odd, spans, duration: buf.duration, words: ws.map(({ t, sp, s, e, piece, at }) => ({ t, sp, s, e, piece, q: at.q })), heard: heard.map(({ a, b, lang, text, q, extra }) => ({ a, b, lang, text, q, extra })) };
     } finally { if (me === runId) stop() }
   }
-  return { run, stop, have, LANG, EARS, patience: 25e3, wrong: 4, doubt: -6.5, sure: -3.5, _: { split, letters, lay, windows, sung, timed, pasted, echo, bare, alike, thaiWay } };
+  return { run, stop, have, LANG, EARS, patience: 25e3, wrong: 4, doubt: -6.5, sure: -3.5, _: { split, letters, lay, windows, sung, timed, pasted, echo, bare, alike, thaiWay, inEnglish } };
 })();

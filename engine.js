@@ -59,7 +59,7 @@ async function letters(x, cols, norm) {
   let m = 0; for (const v of x) m += v; m /= x.length;
   let s = 0; for (const v of x) s += (v - m) ** 2; s = Math.sqrt(s / x.length) + 1e-5;
   const z = Float32Array.from(x, v => (v - m) / s);
-  const o = await align.run({ x: new ort.Tensor('float32', z, [1, z.length]) }), { data, dims } = o.logits, T = dims[1], V = dims[2], C = cols.length, K = norm.length;
+  const o = await align.run({ [align.inputNames[0]]: new ort.Tensor('float32', z, [1, z.length]) }), { data, dims } = o.logits, T = dims[1], V = dims[2], C = cols.length, K = norm.length;
   const out = new Float32Array(T * C);
   for (let t = 0; t < T; t++) {
     const r = t * V;
@@ -75,7 +75,7 @@ self.onmessage = async e => {
   try {
     if (d.op === 'load') {
       const s = await ort.InferenceSession.create(new Uint8Array(d.model));
-      if (d.name === 'vocal') vocal = s; else align = s;
+      if (d.name === 'vocal') vocal = s; else { if (align) await align.release(); align = s }
       postMessage({ id: d.id });
     } else if (d.op === 'free') { if (vocal) { await vocal.release(); vocal = null } postMessage({ id: d.id }) }
     else if (d.op === 'separate') { const [l, r] = await separate(d.l, d.r); postMessage({ id: d.id, l, r }, [l.buffer, r.buffer]) }
